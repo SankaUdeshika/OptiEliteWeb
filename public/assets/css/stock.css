@@ -1,0 +1,71 @@
+/* Stock management – extra components (uses the variables from optielite-layout.css) */
+
+/* tabs */
+.tabs { display: flex; gap: 6px; margin-bottom: 24px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-sm); overflow-x: auto; -webkit-overflow-scrolling: touch; animation: fadeUp 0.4s 0.03s ease both; }
+.tab { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 18px; border: 0; border-radius: 12px; background: transparent; color: var(--text2); font: 600 13px "DM Sans", sans-serif; cursor: pointer; white-space: nowrap; transition: all 0.2s; }
+.tab:hover { background: var(--hover-bg); color: var(--accent); }
+.tab.active { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; box-shadow: 0 4px 10px rgba(44, 125, 160, 0.25); }
+.tab-panel[hidden] { display: none; }
+
+/* small icon buttons in tables */
+.icon-btn { width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 12px; transition: all 0.2s; }
+.icon-btn:hover { color: var(--accent); background: var(--hover-bg); }
+.icon-btn.danger:hover { color: var(--accent4); background: #ffe8ea; }
+.icon-btn.add:hover { color: var(--accent2); background: #e6f7f4; }
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.muted { color: var(--text3); }
+.note-bar { padding: 10px 24px; font-size: 12px; color: var(--accent3); background: #fff0e8; border-bottom: 1px solid var(--border); }
+
+/* two column layout (brands & suppliers) */
+.two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.inline-form { display: flex; gap: 10px; padding: 16px 24px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.inline-form input { flex: 1 1 140px; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--text); font: 13px "DM Sans", sans-serif; padding: 9px 14px; outline: none; box-shadow: var(--shadow-sm); }
+.inline-form input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(44, 125, 160, 0.1); }
+.scroll-body { max-height: 440px; overflow: auto; }
+
+/* modal */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(2px); z-index: 500; display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
+.modal-backdrop[hidden] { display: none; }
+.modal-card { width: 100%; max-width: 640px; background: var(--surface); border-radius: var(--card-radius); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.2); animation: fadeUp 0.25s ease both; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 24px; border-bottom: 1px solid var(--border); }
+.modal-head h3 { font-family: "Syne", sans-serif; font-size: 17px; font-weight: 700; }
+.modal-x { border: 0; background: transparent; color: var(--text3); font-size: 18px; cursor: pointer; width: 32px; height: 32px; border-radius: 10px; }
+.modal-x:hover { background: var(--hover-bg); color: var(--text); }
+.modal-body { padding: 20px 24px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px; border-top: 1px solid var(--border); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.form-grid .wide { grid-column: 1 / -1; }
+.form-error { display: none; margin-bottom: 16px; }
+.form-error.show { display: block; }
+.hint { font-size: 11px; color: var(--text3); margin-top: 4px; }
+.field input:disabled, .field select:disabled { background: var(--surface2); color: var(--text3); cursor: not-allowed; }
+
+/* product picker inside the stock modal */
+.pp-wrap { position: relative; }
+.pp-results { position: absolute; left: 0; right: 0; top: 100%; margin-top: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-md); z-index: 10; max-height: 260px; overflow-y: auto; }
+.pp-results[hidden] { display: none; }
+.pp-item { padding: 10px 14px; cursor: pointer; font-size: 13px; color: var(--text); border-bottom: 1px solid var(--border); }
+.pp-item:last-child { border-bottom: 0; }
+.pp-item:hover { background: var(--hover-bg); }
+.pp-item small { display: block; color: var(--text3); margin-top: 2px; }
+.pp-chosen { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 14px; background: #e6f7f4; color: var(--accent2); font-size: 13px; font-weight: 600; }
+.pp-chosen[hidden] { display: none; }
+.pp-chosen button { border: 0; background: transparent; color: var(--accent); font: 600 12px "DM Sans", sans-serif; cursor: pointer; }
+
+/* toast */
+.toast { position: fixed; right: 20px; bottom: 20px; z-index: 600; max-width: 360px; padding: 12px 18px; border-radius: 14px; font-size: 13px; font-weight: 500; color: #fff; background: var(--accent2); box-shadow: var(--shadow-md); animation: fadeUp 0.25s ease both; }
+.toast.error { background: var(--accent4); }
+
+@media (max-width: 992px) { .two-col { grid-template-columns: 1fr; } }
+@media (max-width: 600px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .modal-backdrop { padding: 16px 10px; }
+  .inline-form { padding: 14px 16px; }
+  .note-bar { padding: 10px 16px; }
+}
+
+/* compact tables (product stock has many columns) */
+table.compact thead th, table.compact tbody td { padding-left: 11px; padding-right: 11px; }
+table.compact thead th:first-child, table.compact tbody td:first-child { padding-left: 20px; }
+table.compact thead th:last-child, table.compact tbody td:last-child { padding-right: 20px; }
+table.compact tbody td { font-size: 12.5px; }

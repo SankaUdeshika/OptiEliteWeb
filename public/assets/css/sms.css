@@ -1,0 +1,48 @@
+/* Broadcast SMS – extra components (loaded together with stock.css, which holds the modal / toast / two-col styles) */
+
+.mini-stats.three { grid-template-columns: repeat(3, 1fr); }
+
+.audience-box { padding: 16px 24px; display: grid; gap: 14px; border-bottom: 1px solid var(--border); }
+.audience-box .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.audience-box textarea { width: 100%; min-height: 84px; resize: vertical; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: var(--text); font: 13px "DM Sans", sans-serif; padding: 10px 14px; outline: none; box-shadow: var(--shadow-sm); }
+.audience-box textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(44, 125, 160, 0.1); }
+[hidden] { display: none !important; }
+
+.tool-row { display: flex; gap: 8px; flex-wrap: wrap; padding: 14px 24px; border-top: 1px solid var(--border); background: var(--surface2); }
+.chk { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+td.chk-cell, th.chk-cell { width: 44px; padding-right: 0 !important; }
+.list-note { padding: 10px 24px; font-size: 12px; color: var(--text3); border-top: 1px solid var(--border); }
+
+.compose-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; padding: 20px 24px; }
+.compose-grid textarea { width: 100%; min-height: 170px; resize: vertical; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: var(--text); font: 14px/1.5 "DM Sans", sans-serif; padding: 12px 14px; outline: none; box-shadow: var(--shadow-sm); }
+.compose-grid textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(44, 125, 160, 0.1); }
+.calc { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-content: start; }
+.calc .kv .v { font-family: "Syne", sans-serif; font-size: 20px; }
+.calc .kv .v.bad { color: var(--accent4); }
+.calc .kv.wide { grid-column: 1 / -1; }
+
+.send-bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 24px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.cost-line { font-size: 13px; color: var(--text2); }
+.cost-line b { color: var(--text); }
+.cost-line.bad, .cost-line.bad b { color: var(--accent4); }
+.oe-btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+.oe-btn.big { padding: 12px 22px; font-size: 14px; }
+
+.sms-preview { white-space: pre-wrap; word-break: break-word; background: var(--surface2); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; font-size: 13px; max-height: 200px; overflow: auto; color: var(--text); }
+.confirm-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+.confirm-sum .box { background: var(--surface2); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; }
+.confirm-sum .box .l { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text3); }
+.confirm-sum .box .v { font-family: "Syne", sans-serif; font-size: 20px; font-weight: 700; margin-top: 4px; }
+.modal-card textarea { width: 100%; min-height: 150px; resize: vertical; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; color: var(--text); font: 14px/1.5 "DM Sans", sans-serif; padding: 12px 14px; outline: none; }
+.modal-card textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(44, 125, 160, 0.1); }
+
+@media (max-width: 992px) {
+  .compose-grid { grid-template-columns: 1fr; }
+  .mini-stats.three { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .audience-box, .compose-grid, .send-bar { padding-left: 16px; padding-right: 16px; }
+  .tool-row, .list-note { padding-left: 16px; padding-right: 16px; }
+  .confirm-sum { grid-template-columns: 1fr; }
+  .audience-box .row2 { grid-template-columns: 1fr; }
+}

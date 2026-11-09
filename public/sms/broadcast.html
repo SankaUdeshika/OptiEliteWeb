@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Broadcast SMS | OptiElite</title>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="/assets/css/optielite-layout.css" />
+    <link rel="stylesheet" href="/assets/css/stock.css" />
+    <link rel="stylesheet" href="/assets/css/sms.css" />
+  </head>
+  <body>
+    <div id="overlay"></div>
+
+    <!-- ═════════ SIDEBAR ═════════ -->
+    <nav id="sidebar">
+      <a class="sidebar-logo" href="/">
+        <div class="sidebar-logo-icon"><i class="fas fa-chart-line"></i></div>
+        <span class="sidebar-logo-text">OptiElite</span>
+      </a>
+
+      <div class="sidebar-section-label">Dashboard</div>
+      <a class="nav-item" href="/">
+        <span class="nav-icon"><i class="fas fa-tachometer-alt"></i></span>
+        Admin Dashboard
+      </a>
+
+      <div class="sidebar-section-label">Actions</div>
+      <a class="nav-item" href="/add_bill">
+        <span class="nav-icon"><i class="fas fa-file-invoice"></i></span>
+        Add Invoice
+      </a>
+      <a class="nav-item" href="/manage_bills">
+        <span class="nav-icon"><i class="fas fa-list-ul"></i></span>
+        Invoice Management
+      </a>
+
+      <div class="sidebar-section-label">OptiElite</div>
+      <a class="nav-item" href="/customerRegister">
+        <span class="nav-icon"><i class="fas fa-user-friends"></i></span>
+        Register &amp; Management
+      </a>
+      <a class="nav-item" href="/add_prescription">
+        <span class="nav-icon"><i class="fas fa-prescription"></i></span>
+        Add Prescription
+      </a>
+
+      <a class="nav-item" href="/stock_management">
+        <span class="nav-icon"><i class="fas fa-boxes"></i></span>
+        Stock
+      </a>
+ <a class="nav-item" href="/goReports">
+        <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
+        Reports
+      </a>
+      <a class="nav-item" href="/broadcast_sms">
+        <span class="nav-icon"><i class="fas fa-sms"></i></span>
+        Broadcast SMS
+      </a>
+      <a class="nav-item" href="/activities">
+        <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
+        Activities
+      </a>
+
+      <div class="sidebar-divider"></div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-user">
+          <div class="sidebar-user-avatar">A</div>
+          <div class="sidebar-user-info">
+            <div class="sidebar-user-name">Admin</div>
+            <div class="sidebar-user-role">Administrator</div>
+          </div>
+          <i class="fas fa-ellipsis-h sidebar-user-more"></i>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ═════════ TOPBAR ═════════ -->
+    <header id="topbar">
+      <button id="menu-toggle" aria-label="Toggle sidebar"><i class="fas fa-bars"></i></button>
+      <div class="topbar-title">Broadcast SMS</div>
+      <div class="topbar-actions">
+        <div class="topbar-btn"><i class="far fa-envelope"></i><span class="dot"></span></div>
+        <div class="topbar-btn"><i class="far fa-bell"></i><span class="dot"></span></div>
+        <div class="topbar-avatar">A</div>
+      </div>
+    </header>
+
+    <!-- ═════════ MAIN ═════════ -->
+    <main id="main">
+      <div class="page-content">
+
+        <div class="page-header header-row">
+          <div>
+            <h1>Broadcast SMS</h1>
+            <p>Send text messages to your customers through text.lk</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="oe-btn" id="btnTemplates"><i class="far fa-file-lines"></i> Message templates</button>
+            <button type="button" class="oe-btn" id="btnBalance"><i class="fas fa-rotate"></i> Refresh balance</button>
+          </div>
+        </div>
+
+        <div id="smsAlert"></div>
+
+        <div class="mini-stats three">
+          <div class="mini-stat"><div class="l">Remaining SMS units</div><div class="v ok" id="stRemaining">—</div></div>
+          <div class="mini-stat"><div class="l">Units expire on</div><div class="v" id="stExpiry">—</div></div>
+          <div class="mini-stat"><div class="l">Sender ID</div><div class="v" id="stSender">—</div></div>
+        </div>
+
+        <div class="two-col">
+          <!-- 1 · audience -->
+          <div class="section-card">
+            <div class="section-card-header"><h3>1 · Choose audience</h3><span class="header-note" id="availCount"></span></div>
+            <div class="audience-box">
+              <div class="field">
+                <label for="audType">Audience</label>
+                <select id="audType">
+                  <option value="everyone">Everyone</option>
+                  <option value="women">Only women</option>
+                  <option value="men">Only men</option>
+                  <option value="over18">People 18 or older</option>
+                  <option value="under18">People under 18</option>
+                  <option value="over50">People 50 or older</option>
+                  <option value="under50">People under 50</option>
+                  <option value="birthdays">Today's birthdays</option>
+                  <option value="pending">Pending invoice payments</option>
+                  <option value="invoices">Invoiced between dates</option>
+                  <option value="custom">Custom numbers</option>
+                </select>
+              </div>
+              <div class="row2" id="boxDates" hidden>
+                <div class="field"><label for="audFrom">Invoice date from</label><input type="date" id="audFrom" /></div>
+                <div class="field"><label for="audTo">Invoice date to (optional)</label><input type="date" id="audTo" /></div>
+              </div>
+              <div class="field" id="boxCustom" hidden>
+                <label for="customNumbers">Paste numbers (one per line or comma separated)</label>
+                <textarea id="customNumbers" placeholder="0771234567&#10;0712345678"></textarea>
+                <div style="margin-top:10px"><button type="button" class="oe-btn primary sm" id="btnAddCustom"><i class="fas fa-plus"></i> Add to recipients</button></div>
+              </div>
+              <div class="field" id="boxSearch">
+                <label for="audSearch">Search name or mobile</label>
+                <input type="text" id="audSearch" placeholder="Type to filter this audience…" />
+              </div>
+            </div>
+            <div class="scroll-body table-wrap" id="availWrap">
+              <table class="compact">
+                <thead><tr><th class="chk-cell"><input type="checkbox" class="chk" id="availAll" aria-label="Select all" /></th><th>Mobile</th><th>Name</th><th id="availExtraHead">Birthday</th></tr></thead>
+                <tbody id="availBody"><tr><td colspan="4" class="empty"><span class="spinner"></span></td></tr></tbody>
+              </table>
+            </div>
+            <div class="list-note" id="availNote" hidden></div>
+            <div class="tool-row">
+              <button type="button" class="oe-btn primary sm" id="btnAddSelected"><i class="fas fa-arrow-right"></i> Add selected</button>
+              <button type="button" class="oe-btn sm" id="btnAddAll"><i class="fas fa-angles-right"></i> Add all</button>
+            </div>
+          </div>
+
+          <!-- recipients -->
+          <div class="section-card">
+            <div class="section-card-header"><h3>Recipients</h3><span class="header-note" id="recCount">0 selected</span></div>
+            <div class="scroll-body table-wrap" style="max-height: 520px">
+              <table class="compact">
+                <thead><tr><th class="chk-cell"><input type="checkbox" class="chk" id="recAll" aria-label="Select all" /></th><th>Mobile</th><th>Name</th></tr></thead>
+                <tbody id="recBody"><tr><td colspan="3" class="empty">No recipients yet — add people from the audience list.</td></tr></tbody>
+              </table>
+            </div>
+            <div class="tool-row">
+              <button type="button" class="oe-btn sm" id="btnRemoveSelected"><i class="fas fa-arrow-left"></i> Remove selected</button>
+              <button type="button" class="oe-btn sm" id="btnClear"><i class="far fa-trash-can"></i> Clear all</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2 · message -->
+        <div class="section-card">
+          <div class="section-card-header"><h3>2 · Message</h3></div>
+          <div class="compose-grid">
+            <div>
+              <div class="field" style="margin-bottom:14px">
+                <label for="tplSelect">Use a template</label>
+                <select id="tplSelect"><option value="">— Write your own message —</option></select>
+              </div>
+              <div class="field">
+                <label for="msgText">Message</label>
+                <textarea id="msgText" placeholder="Type your message here…"></textarea>
+              </div>
+            </div>
+            <div class="calc">
+              <div class="kv"><div class="k">Characters</div><div class="v" id="cChars">0</div></div>
+              <div class="kv"><div class="k">SMS units</div><div class="v" id="cUnits">1</div></div>
+              <div class="kv"><div class="k">Per unit</div><div class="v" id="cPer">160</div></div>
+              <div class="kv"><div class="k">Left in unit</div><div class="v" id="cLeft">160</div></div>
+              <div class="kv wide"><div class="k">Encoding</div><div class="v" id="cEnc" style="font-size:14px">GSM_7BIT</div></div>
+            </div>
+          </div>
+          <div class="send-bar">
+            <div class="cost-line" id="costLine">Add recipients and type a message.</div>
+            <button type="button" class="oe-btn primary big" id="btnSend" disabled><i class="fas fa-paper-plane"></i> Send SMS</button>
+          </div>
+        </div>
+
+      </div>
+
+      <footer class="page-footer">
+        <span>Copyright &copy; 2026 — Design By <a href="https://vayonova.com">Vayonova</a></span>
+        <span>OptiElite v2.0 · Light Edition</span>
+      </footer>
+    </main>
+
+    <!-- shared modal -->
+    <div class="modal-backdrop" id="modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-head"><h3 id="modalTitle"></h3><button type="button" class="modal-x" id="modalX" aria-label="Close"><i class="fas fa-times"></i></button></div>
+        <form id="modalForm" novalidate>
+          <div class="modal-body">
+            <div class="alert alert-danger form-error" id="modalError"></div>
+            <div id="modalBody"></div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="oe-btn" id="modalCancel">Cancel</button>
+            <button type="submit" class="oe-btn primary" id="modalSave">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/assets/js/layout.js"></script>
+    <script src="/assets/js/smsTools.js"></script>
+    <script src="/assets/js/broadcast.js"></script>
+  </body>
+</html>

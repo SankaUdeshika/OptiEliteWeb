@@ -2,17 +2,33 @@
 (function () {
   const byId = (id) => document.getElementById(id);
   const esc = (s) =>
-    String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+    String(s === null || s === undefined ? "" : s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
     );
   const money = (v) =>
-    "LKR " + Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const dash = (v) => (v === null || v === undefined || String(v).trim() === "" ? "—" : esc(v));
+    "LKR " +
+    Number(v || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  const dash = (v) =>
+    v === null || v === undefined || String(v).trim() === "" ? "—" : esc(v);
 
-  const invoiceId = decodeURIComponent(window.location.pathname.split("/").pop());
+  const invoiceId = decodeURIComponent(
+    window.location.pathname.split("/").pop(),
+  );
 
   function showError(text) {
-    byId("vbAlert").innerHTML = `<div class="alert alert-danger">${esc(text)}</div>`;
+    byId("vbAlert").innerHTML =
+      `<div class="alert alert-danger">${esc(text)}</div>`;
   }
 
   function renderHeader(d) {
@@ -27,9 +43,11 @@
 
     const badge = byId("invStatus");
     badge.textContent = inv.status || "—";
-    badge.className = "badge " + (Number(inv.statusId) === 1 ? "badge-unpaid" : "badge-paid");
+    badge.className =
+      "badge " + (Number(inv.statusId) === 1 ? "badge-unpaid" : "badge-paid");
 
-    byId("btnPrint").href = "/api/bill/bills/View/print/" + encodeURIComponent(inv.id);
+    byId("btnPrint").href =
+      "/api/bill/bills/View/print/" + encodeURIComponent(inv.id);
     byId("btnEditOrder").href = "/edit_order/" + encodeURIComponent(inv.id);
   }
 
@@ -69,7 +87,8 @@
         </tr>`);
     }
     byId("itemsBody").innerHTML =
-      rows.join("") || `<tr><td colspan="6" class="empty">No items on this invoice</td></tr>`;
+      rows.join("") ||
+      `<tr><td colspan="6" class="empty">No items on this invoice</td></tr>`;
   }
 
   function renderPrescription(p) {
@@ -106,13 +125,15 @@
           <td>${esc(p.date)}<span class="cell-sub">${esc(p.time)}</span></td>
           <td>${esc(p.method)}</td>
           <td class="num">${money(p.amount)}</td>
-        </tr>`
+        </tr>`,
         )
-        .join("") || `<tr><td colspan="4" class="empty">No payments recorded</td></tr>`;
+        .join("") ||
+      `<tr><td colspan="4" class="empty">No payments recorded</td></tr>`;
 
     byId("payTotal").textContent = money(t.paid);
 
-    const pct = t.net > 0 ? Math.min(100, Math.round((t.paid / t.net) * 100)) : 0;
+    const pct =
+      t.net > 0 ? Math.min(100, Math.round((t.paid / t.net) * 100)) : 0;
     const bar = byId("payBar");
     bar.style.width = pct + "%";
     bar.className = pct >= 75 ? "good" : pct >= 35 ? "mid" : "low";
@@ -122,7 +143,10 @@
   function renderTotals(t) {
     byId("tGross").textContent = money(t.gross);
     byId("tDiscount").textContent =
-      money(t.discount) + (t.discountPercentage && t.discountPercentage.endsWith("%") ? ` (${t.discountPercentage})` : "");
+      money(t.discount) +
+      (t.discountPercentage && t.discountPercentage.endsWith("%")
+        ? ` (${t.discountPercentage})`
+        : "");
     byId("tNet").textContent = money(t.net);
     byId("tPaid").textContent = money(t.paid);
     byId("tDue").textContent = money(t.due);
@@ -132,7 +156,9 @@
 
   async function init() {
     try {
-      const r = await fetch("/api/bill/bills/details/" + encodeURIComponent(invoiceId));
+      const r = await fetch(
+        "/api/bill/bills/details/" + encodeURIComponent(invoiceId),
+      );
       if (r.status === 401) return (window.location = "/login");
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return showError(d.error || "Failed to load the invoice.");
@@ -149,5 +175,76 @@
     }
   }
 
-  init();
+  // "Send thank-you SMS" (shown only when SMS is enabled for the signed-in user)
+  async function setupThankYou() {
+    const btn = byId("btnThanks");
+    try {
+      const r = await fetch("/api/sms/status?light=1");
+      const s = r.ok ? await r.json() : null;
+      if (!s || !s.available) return;
+      btn.style.display = "";
+      btn.addEventListener("click", async () => {
+        if (!confirm("Send the thank-you SMS to this customer?")) return;
+        btn.disabled = true;
+        try {
+          const r2 = await fetch(
+            "/api/sms/invoice-thankyou/" + encodeURIComponent(invoiceId),
+            { method: "POST" },
+          );
+          const d = await r2.json().catch(() => ({}));
+          alert(
+            r2.ok
+              ? "Thank-you SMS sent."
+              : d.error || "The SMS could not be sent.",
+          );
+        } catch (e) {
+          alert("The SMS could not be sent.");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    } catch (e) {
+      /* SMS is optional – ignore */
+    }
+  }
+
+  // "Delete Order" (only shown to users who are allowed to delete orders)
+  async function setupDelete() {
+    const btn = byId("btnDelete");
+    try {
+      const r = await fetch("/api/orders/can-delete");
+      const s = r.ok ? await r.json() : null;
+      if (!s || !s.allowed) return;
+      btn.style.display = "";
+      btn.addEventListener("click", async () => {
+        if (
+          !confirm(
+            `Delete invoice ${invoiceId}?\n\n• its items will be put back into stock\n• its payments and extra charges will be deleted\n\nThis cannot be undone.`,
+          )
+        )
+          return;
+        btn.disabled = true;
+        try {
+          const r2 = await fetch(
+            "/api/orders/" + encodeURIComponent(invoiceId),
+            { method: "DELETE" },
+          );
+          const d = await r2.json().catch(() => ({}));
+          if (r2.ok) {
+            alert(d.message || "The order was deleted.");
+            window.location = "/manage_bills";
+            return;
+          }
+          alert(d.error || "The order could not be deleted.");
+        } catch (e) {
+          alert("The order could not be deleted.");
+        }
+        btn.disabled = false;
+      });
+    } catch (e) {
+      /* the button simply stays hidden */
+    }
+  }
+
+  init().then(setupDelete);
 })();

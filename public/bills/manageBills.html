@@ -2,10 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
     <title>Invoice Management | OptiElite</title>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Syne:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="/assets/css/optielite-layout.css" />
   </head>
   <body>
@@ -43,14 +52,17 @@
         <span class="nav-icon"><i class="fas fa-prescription"></i></span>
         Add Prescription
       </a>
-      <a class="nav-item" href="#">
+      <a class="nav-item" href="/stock_management">
         <span class="nav-icon"><i class="fas fa-boxes"></i></span>
         Stock
-        <span class="nav-badge">Soon</span>
       </a>
       <a class="nav-item" href="/goReports">
         <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
         Reports
+      </a>
+        <a class="nav-item" href="/broadcast_sms">
+        <span class="nav-icon"><i class="fas fa-sms"></i></span>
+        Broadcast SMS
       </a>
       <a class="nav-item" href="/activities">
         <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
@@ -72,11 +84,17 @@
 
     <!-- ═════════ TOPBAR ═════════ -->
     <header id="topbar">
-      <button id="menu-toggle" aria-label="Toggle sidebar"><i class="fas fa-bars"></i></button>
+      <button id="menu-toggle" aria-label="Toggle sidebar">
+        <i class="fas fa-bars"></i>
+      </button>
       <div class="topbar-title">Invoice Management</div>
       <div class="topbar-actions">
-        <div class="topbar-btn"><i class="far fa-envelope"></i><span class="dot"></span></div>
-        <div class="topbar-btn"><i class="far fa-bell"></i><span class="dot"></span></div>
+        <div class="topbar-btn">
+          <i class="far fa-envelope"></i><span class="dot"></span>
+        </div>
+        <div class="topbar-btn">
+          <i class="far fa-bell"></i><span class="dot"></span>
+        </div>
         <div class="topbar-avatar">A</div>
       </div>
     </header>
@@ -84,23 +102,36 @@
     <!-- ═════════ MAIN ═════════ -->
     <main id="main">
       <div class="page-content">
-
         <div class="page-header header-row">
           <div>
             <h1>Invoice Management</h1>
             <p>Search, review and open invoices</p>
           </div>
           <div class="header-actions">
-            <a class="oe-btn primary" href="/add_bill"><i class="fas fa-plus"></i> New Invoice</a>
+            <a class="oe-btn primary" href="/add_bill"
+              ><i class="fas fa-plus"></i> New Invoice</a
+            >
           </div>
         </div>
 
         <!-- Quick numbers for the current result -->
         <div class="mini-stats">
-          <div class="mini-stat"><div class="l">Invoices</div><div class="v" id="stCount">—</div></div>
-          <div class="mini-stat"><div class="l">Pending</div><div class="v warn" id="stPending">—</div></div>
-          <div class="mini-stat"><div class="l">Complete</div><div class="v ok" id="stComplete">—</div></div>
-          <div class="mini-stat"><div class="l">Outstanding due</div><div class="v" id="stDue">—</div></div>
+          <div class="mini-stat">
+            <div class="l">Invoices</div>
+            <div class="v" id="stCount">—</div>
+          </div>
+          <div class="mini-stat">
+            <div class="l">Pending</div>
+            <div class="v warn" id="stPending">—</div>
+          </div>
+          <div class="mini-stat">
+            <div class="l">Complete</div>
+            <div class="v ok" id="stComplete">—</div>
+          </div>
+          <div class="mini-stat">
+            <div class="l">Outstanding due</div>
+            <div class="v" id="stDue">—</div>
+          </div>
         </div>
 
         <!-- Filters -->
@@ -113,7 +144,11 @@
             </div>
             <div class="field">
               <label for="f-customer-name">Customer name</label>
-              <input type="text" id="f-customer-name" placeholder="Customer name" />
+              <input
+                type="text"
+                id="f-customer-name"
+                placeholder="Customer name"
+              />
             </div>
             <div class="field">
               <label for="f-mobile">Mobile</label>
@@ -136,7 +171,9 @@
               <input type="date" id="f-date-to" />
             </div>
             <div class="filter-actions">
-              <button type="button" class="oe-btn primary" id="btnSearch"><i class="fas fa-search"></i> Search</button>
+              <button type="button" class="oe-btn primary" id="btnSearch">
+                <i class="fas fa-search"></i> Search
+              </button>
               <button type="button" class="oe-btn" id="btnReset">Reset</button>
             </div>
           </div>
@@ -162,16 +199,22 @@
                 </tr>
               </thead>
               <tbody id="billsBody">
-                <tr><td colspan="7" class="empty"><span class="spinner"></span></td></tr>
+                <tr>
+                  <td colspan="7" class="empty">
+                    <span class="spinner"></span>
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
         </div>
-
       </div>
 
       <footer class="page-footer">
-        <span>Copyright &copy; 2026 — Design By <a href="https://vayonova.com">Vayonova</a></span>
+        <span
+          >Copyright &copy; 2026 — Design By
+          <a href="https://vayonova.com">Vayonova</a></span
+        >
         <span>OptiElite v2.0 · Light Edition</span>
       </footer>
     </main>

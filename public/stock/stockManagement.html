@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Stock Management | OptiElite</title>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="/assets/css/optielite-layout.css" />
+    <link rel="stylesheet" href="/assets/css/stock.css" />
+  </head>
+  <body>
+    <div id="overlay"></div>
+
+    <!-- ═════════ SIDEBAR ═════════ -->
+    <nav id="sidebar">
+      <a class="sidebar-logo" href="/">
+        <div class="sidebar-logo-icon"><i class="fas fa-chart-line"></i></div>
+        <span class="sidebar-logo-text">OptiElite</span>
+      </a>
+
+      <div class="sidebar-section-label">Dashboard</div>
+      <a class="nav-item" href="/">
+        <span class="nav-icon"><i class="fas fa-tachometer-alt"></i></span>
+        Admin Dashboard
+      </a>
+
+      <div class="sidebar-section-label">Actions</div>
+      <a class="nav-item" href="/add_bill">
+        <span class="nav-icon"><i class="fas fa-file-invoice"></i></span>
+        Add Invoice
+      </a>
+      <a class="nav-item" href="/manage_bills">
+        <span class="nav-icon"><i class="fas fa-list-ul"></i></span>
+        Invoice Management
+      </a>
+
+      <div class="sidebar-section-label">OptiElite</div>
+      <a class="nav-item" href="/customerRegister">
+        <span class="nav-icon"><i class="fas fa-user-friends"></i></span>
+        Register &amp; Management
+      </a>
+      <a class="nav-item" href="/add_prescription">
+        <span class="nav-icon"><i class="fas fa-prescription"></i></span>
+        Add Prescription
+      </a>
+      <a class="nav-item active" href="/stock_management">
+        <span class="nav-icon"><i class="fas fa-boxes"></i></span>
+        Stock
+      </a>
+ <a class="nav-item" href="/goReports">
+        <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
+        Reports
+      </a>
+      <a class="nav-item" href="/broadcast_sms">
+        <span class="nav-icon"><i class="fas fa-sms"></i></span>
+        Broadcast SMS
+      </a>
+      <a class="nav-item" href="/activities">
+        <span class="nav-icon"><i class="fas fa-chart-bar"></i></span>
+        Activities
+      </a>
+
+      <div class="sidebar-divider"></div>
+      <div class="sidebar-bottom">
+        <div class="sidebar-user">
+          <div class="sidebar-user-avatar">A</div>
+          <div class="sidebar-user-info">
+            <div class="sidebar-user-name">Admin</div>
+            <div class="sidebar-user-role">Administrator</div>
+          </div>
+          <i class="fas fa-ellipsis-h sidebar-user-more"></i>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ═════════ TOPBAR ═════════ -->
+    <header id="topbar">
+      <button id="menu-toggle" aria-label="Toggle sidebar"><i class="fas fa-bars"></i></button>
+      <div class="topbar-title">Stock Management</div>
+      <div class="topbar-actions">
+        <div class="topbar-btn"><i class="far fa-envelope"></i><span class="dot"></span></div>
+        <div class="topbar-btn"><i class="far fa-bell"></i><span class="dot"></span></div>
+        <div class="topbar-avatar">A</div>
+      </div>
+    </header>
+
+    <!-- ═════════ MAIN ═════════ -->
+    <main id="main">
+      <div class="page-content">
+
+        <div class="page-header header-row">
+          <div>
+            <h1>Stock Management</h1>
+            <p>Product stock, lens stock, products, brands and suppliers</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="oe-btn primary" id="btnPrimary"><i class="fas fa-plus"></i> <span id="btnPrimaryText">Add Stock</span></button>
+          </div>
+        </div>
+
+        <div class="tabs" id="tabs">
+          <button type="button" class="tab active" data-tab="stock"><i class="fas fa-boxes"></i> Product Stock</button>
+          <button type="button" class="tab" data-tab="lens"><i class="fas fa-glasses"></i> Lens Stock</button>
+          <button type="button" class="tab" data-tab="products"><i class="fas fa-tags"></i> Products</button>
+          <button type="button" class="tab" data-tab="brands"><i class="fas fa-industry"></i> Brands &amp; Suppliers</button>
+        </div>
+
+        <!-- ═════════ PRODUCT STOCK ═════════ -->
+        <section class="tab-panel" id="panel-stock">
+          <div class="mini-stats">
+            <div class="mini-stat"><div class="l">Stock lines</div><div class="v" id="ssLines">—</div></div>
+            <div class="mini-stat"><div class="l">Units in stock</div><div class="v ok" id="ssUnits">—</div></div>
+            <div class="mini-stat"><div class="l">Stock value (selling)</div><div class="v" id="ssValue">—</div></div>
+            <div class="mini-stat"><div class="l">Out of stock</div><div class="v warn" id="ssOut">—</div></div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-card-header"><h3>Filter Stock</h3></div>
+            <div class="filter-grid">
+              <div class="field"><label for="sf-q">Search</label><input type="text" id="sf-q" placeholder="Product code, brand, SKU, supplier…" /></div>
+              <div class="field"><label for="sf-branch">Branch</label><select id="sf-branch"><option value="">All branches</option></select></div>
+              <div class="field"><label for="sf-brand">Brand</label><select id="sf-brand"><option value="">All brands</option></select></div>
+              <div class="field"><label for="sf-status">Availability</label>
+                <select id="sf-status"><option value="">All</option><option value="in">In stock</option><option value="out">Out of stock</option></select></div>
+              <div class="field"><label for="sf-date">Added since</label><input type="date" id="sf-date" /></div>
+              <div class="filter-actions">
+                <button type="button" class="oe-btn primary" id="sf-search"><i class="fas fa-search"></i> Search</button>
+                <button type="button" class="oe-btn" id="sf-reset">Reset</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-card">
+            <div class="section-card-header"><h3>Product stock</h3><span class="header-note" id="stockCount"></span></div>
+            <div class="note-bar" id="stockNote" hidden>Branches are kept separate, so only your branch is shown. Pick a branch in the filter to see another one.</div>
+            <div class="table-wrap">
+              <table class="compact">
+                <thead><tr>
+                  <th>Stock</th><th>Product</th><th class="num">Qty</th><th>SKU</th><th>Size / Color</th>
+                  <th class="num">Cost</th><th class="num">Selling</th><th>Supplier</th><th>Branch</th><th>Date</th><th class="num">Actions</th>
+                </tr></thead>
+                <tbody id="stockBody"><tr><td colspan="11" class="empty"><span class="spinner"></span></td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═════════ LENS STOCK ═════════ -->
+        <section class="tab-panel" id="panel-lens" hidden>
+          <div class="section-card">
+            <div class="section-card-header"><h3>Filter Lenses</h3></div>
+            <div class="filter-grid">
+              <div class="field"><label for="lf-q">Search</label><input type="text" id="lf-q" placeholder="Lens ID, code or supplier…" /></div>
+              <div class="field"><label for="lf-supplier">Supplier</label><select id="lf-supplier"><option value="">All suppliers</option></select></div>
+              <div class="filter-actions">
+                <button type="button" class="oe-btn primary" id="lf-search"><i class="fas fa-search"></i> Search</button>
+                <button type="button" class="oe-btn" id="lf-reset">Reset</button>
+              </div>
+            </div>
+          </div>
+          <div class="section-card">
+            <div class="section-card-header"><h3>Lens stock</h3><span class="header-note" id="lensCount"></span></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Lens ID</th><th>Lens code</th><th class="num">Price</th><th>Supplier</th><th class="num">Used on</th><th class="num">Actions</th></tr></thead>
+                <tbody id="lensBody"><tr><td colspan="6" class="empty"><span class="spinner"></span></td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═════════ PRODUCTS ═════════ -->
+        <section class="tab-panel" id="panel-products" hidden>
+          <div class="section-card">
+            <div class="section-card-header"><h3>Filter Products</h3></div>
+            <div class="filter-grid">
+              <div class="field"><label for="pf-q">Search</label><input type="text" id="pf-q" placeholder="Code, brand, name…" /></div>
+              <div class="field"><label for="pf-category">Category</label><select id="pf-category"><option value="">All categories</option></select></div>
+              <div class="field"><label for="pf-brand">Brand</label><select id="pf-brand"><option value="">All brands</option></select></div>
+              <div class="filter-actions">
+                <button type="button" class="oe-btn primary" id="pf-search"><i class="fas fa-search"></i> Search</button>
+                <button type="button" class="oe-btn" id="pf-reset">Reset</button>
+              </div>
+            </div>
+          </div>
+          <div class="section-card">
+            <div class="section-card-header"><h3>Products</h3><span class="header-note" id="productCount"></span></div>
+            <div class="table-wrap">
+              <table class="compact">
+                <thead><tr><th>Code</th><th>Brand</th><th>Category</th><th>Name</th><th>Quality</th><th class="num">Wholesale</th><th class="num">In stock</th><th class="num">Actions</th></tr></thead>
+                <tbody id="productBody"><tr><td colspan="8" class="empty"><span class="spinner"></span></td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═════════ BRANDS & SUPPLIERS ═════════ -->
+        <section class="tab-panel" id="panel-brands" hidden>
+          <div class="two-col">
+            <div class="section-card">
+              <div class="section-card-header"><h3>Brands</h3><span class="header-note" id="brandCount"></span></div>
+              <div class="inline-form">
+                <input type="text" id="newBrand" placeholder="New brand name" />
+                <button type="button" class="oe-btn primary" id="btnAddBrand"><i class="fas fa-plus"></i> Add</button>
+              </div>
+              <div class="scroll-body table-wrap">
+                <table><thead><tr><th>Brand</th><th class="num">Actions</th></tr></thead><tbody id="brandBody"></tbody></table>
+              </div>
+            </div>
+
+            <div class="section-card">
+              <div class="section-card-header"><h3>Suppliers</h3><span class="header-note" id="supplierCount"></span></div>
+              <div class="inline-form">
+                <input type="text" id="newSupplier" placeholder="Supplier name" />
+                <input type="text" id="newCompany" placeholder="Company (optional)" />
+                <button type="button" class="oe-btn primary" id="btnAddSupplier"><i class="fas fa-plus"></i> Add</button>
+              </div>
+              <div class="scroll-body table-wrap">
+                <table><thead><tr><th>Supplier</th><th>Company</th><th class="num">Actions</th></tr></thead><tbody id="supplierBody"></tbody></table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <footer class="page-footer">
+        <span>Copyright &copy; 2026 — Design By <a href="https://vayonova.com">Vayonova</a></span>
+        <span>OptiElite v2.0 · Light Edition</span>
+      </footer>
+    </main>
+
+    <!-- shared modal -->
+    <div class="modal-backdrop" id="modal" hidden>
+      <div class="modal-card" role="dialog" aria-modal="true">
+        <div class="modal-head"><h3 id="modalTitle"></h3><button type="button" class="modal-x" id="modalX" aria-label="Close"><i class="fas fa-times"></i></button></div>
+        <form id="modalForm" novalidate>
+          <div class="modal-body">
+            <div class="alert alert-danger form-error" id="modalError"></div>
+            <div id="modalBody"></div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="oe-btn" id="modalCancel">Cancel</button>
+            <button type="submit" class="oe-btn primary" id="modalSave">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/assets/js/layout.js"></script>
+    <script src="/assets/js/stockManagement.js"></script>
+  </body>
+</html>

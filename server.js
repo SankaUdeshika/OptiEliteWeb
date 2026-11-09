@@ -17,6 +17,9 @@ const reportRoutes = require("./routes/reportRoutes");
 const activityRoutes = require("./routes/activityRoutes");
 const { ActivityPage } = require("./controllers/activityController");
 const editOrderRoutes = require("./routes/editOrderRoutes");
+const stockManageRoutes = require("./routes/stockManageRoutes");
+const orderDeleteRoutes = require("./routes/orderDeleteRoutes");
+const smsRoutes = require("./routes/smsRoutes");
 
 // --- Middleware ---
 app.use(cors());
@@ -47,6 +50,9 @@ app.use("/api", reportRoutes);
 app.use("/api/activity", activityRoutes); //API
 app.get("/activities", ActivityPage); // page
 app.use("/api/edit-order", editOrderRoutes);
+app.use("/api/stock-manage", stockManageRoutes);
+app.use("/api/orders", orderDeleteRoutes);
+app.use("/api/sms", smsRoutes);
 
 // --- Page Routes ---
 app.get("/", (req, res) => {
@@ -125,6 +131,23 @@ app.get("/goReports", (req, res) => {
 app.get("/edit_order/:id", (req, res) => {
   if (req.session && req.session.username) {
     res.sendFile(path.join(__dirname, "public/bills/editOrder.html"));
+  } else {
+    res.redirect("/login");
+  }
+});
+
+// Stock Management page (session protected, same pattern as the other pages)
+app.get("/stock_management", (req, res) => {
+  if (req.session && req.session.username) {
+    res.sendFile(path.join(__dirname, "public/stock/stockManagement.html"));
+  } else {
+    res.redirect("/login");
+  }
+});
+// Broadcast SMS page (session protected, same pattern as the other pages)
+app.get("/broadcast_sms", (req, res) => {
+  if (req.session && req.session.username) {
+    res.sendFile(path.join(__dirname, "public/sms/broadcast.html"));
   } else {
     res.redirect("/login");
   }
