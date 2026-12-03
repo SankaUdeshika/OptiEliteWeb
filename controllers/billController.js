@@ -1,7 +1,24 @@
 const getAppDb = require("../db/appDb");
 const path = require("path");
 
+// every handler needs a signed-in user – without this a missing session throws before the
+// try/catch and the request just hangs
+const requireSession = (req, res) => {
+  if (!req.session || !req.session.user) {
+    res.status(401).json({ error: "Not logged in" });
+    return false;
+  }
+  return true;
+};
+
+// invoice.subtotal is a VARCHAR, so old rows can hold "10,000.00"
+const parseMoney = (v) => {
+  const n = parseFloat(String(v === null || v === undefined ? "" : v).replace(/,/g, ""));
+  return Number.isFinite(n) ? n : 0;
+};
+
 const fetchAllBills = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name);
   console.log("Fetch All Bills", req.query);
 
@@ -80,6 +97,7 @@ const ViewBill = (req, res) => {
 };
 
 const LoadBill = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoice_id = req.body.invoiceId;
   console.log("Invoice ID: " + invoice_id);
@@ -90,12 +108,12 @@ const LoadBill = async (req, res) => {
         "SELECT * FROM `invoice` " +
           "INNER JOIN `customer` ON `customer`.`mobile` = `invoice`.`customer_mobile` " +
           "LEFT JOIN `prescription_details` ON `prescription_details`.`job_no` = `invoice`.`prescription_details_job_no` " +
-          "INNER JOIN `payment_method` ON `payment_method`.`Payment_id` = `invoice`.`payment_method_Payment_id` " +
-          "INNER JOIN `jobtype` ON `jobtype`.`job_id` = `invoice`.`JobType_job_id` " +
+          "LEFT JOIN `payment_method` ON `payment_method`.`Payment_id` = `invoice`.`payment_method_Payment_id` " +
+          "LEFT JOIN `jobtype` ON `jobtype`.`job_id` = `invoice`.`JobType_job_id` " +
           "LEFT JOIN `lens_stock` ON `lens_stock`.`lens_id` = `invoice`.`lens_stock_lens_id` " +
-          "INNER JOIN `payment_status` ON `payment_status`.`id` = `invoice`.`payment_status_id` " +
-          "INNER JOIN `location` ON `location`.`id` = `invoice`.`invoice_location` " +
-          "WHERE `invoice_id` = ?",
+          "LEFT JOIN `payment_status` ON `payment_status`.`id` = `invoice`.`payment_status_id` " +
+          "LEFT JOIN `location` ON `location`.`id` = `invoice`.`invoice_location` " +
+          "WHERE `invoice`.`invoice_id` = ?",
         [invoice_id],
         (err, result) => {
           db.end();
@@ -114,6 +132,7 @@ const LoadBill = async (req, res) => {
 };
 
 const loadStockItems = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoice_id = req.body.invoiceId;
 
@@ -153,6 +172,7 @@ const loadStockItems = async (req, res) => {
 };
 
 const loadLensStock = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoice_id = req.body.invoiceId;
   console.log("Loading lens stock for invoice ID: " + invoice_id);
@@ -179,6 +199,7 @@ const loadLensStock = async (req, res) => {
 };
 
 const loadPaymentHistory = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoice_id = req.body.invoiceId;
 
@@ -204,9 +225,12 @@ const loadPaymentHistory = async (req, res) => {
 };
 
 const fetchBillActions = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
-  const User = req.session.username;
-  const userId = User.split("_")[1];
+  // the id comes from the session user (the old username.split("_") crashed when username was missing)
+  const userId =
+    req.session.user.id ||
+    String(req.session.username || "").split("_")[1];
 
   try {
     const result = await new Promise((resolve, reject) => {
@@ -241,18 +265,29 @@ const fetchInvoiceDetails = async (req, res) => {
 };
 
 const loadCompanyHeaderData = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoiceId = req.params.id;
 
   try {
     const result = await new Promise((resolve, reject) => {
       db.query(
-        "SELECT * " +
+        "SELECT `invoice`.`invoice_id`, `invoice`.`date`, `invoice`.`discount`, `invoice`.`discount_percentage`, " +
+          "REPLACE(`invoice`.`subtotal`, ',', '') AS `subtotal`, `invoice`.`advance_payment`, `invoice`.`payment_amount`, " +
+          "`invoice`.`lens_stock_lens_id`, `invoice`.`lens_Qty`, `invoice`.`lenstotal`, `invoice`.`frame_total`, " +
+          "`invoice`.`customer_mobile`, `invoice`.`clothing`, `invoice`.`bag`, " +
+          "CASE WHEN `invoice`.`free_box_stock_id` IS NULL THEN 'false' ELSE 'true' END AS `box`, " +
+          "`customer`.`name`, `customer`.`address_line1`, " +
+          "`location`.`reg_name`, `location`.`reg_no`, `location`.`web`, `location`.`company_email` AS `email`, " +
+          "`location`.`branch_address`, `location`.`branch_name`, `location`.`locaiton_mobile`, " +
+          "`location`.`location_mobile2`, `location`.`logo_url`, " +
+          "`lens_stock`.`lens_code`, `lens_stock`.`lens_price`, " +
+          "(SELECT COALESCE(SUM(`a`.`paid_amount`), 0) FROM `advance_payment_history` `a` " +
+          "WHERE `a`.`invoice_invoice_id` = `invoice`.`invoice_id`) AS `paid_total` " +
           "FROM `invoice` " +
           "INNER JOIN `customer` ON `customer`.`mobile` = `invoice`.`customer_mobile` " +
-          "INNER JOIN `location` ON `location`.`id` = `invoice_location` " +
-          "INNER JOIN `payment_status` ON `invoice`.`payment_status_id` = `payment_status`.`id` " +
-          "INNER JOIN `lens_stock` ON `lens_stock`.`lens_id` = `invoice`.`lens_stock_lens_id` " +
+          "LEFT JOIN `location` ON `location`.`id` = COALESCE(`invoice`.`invoice_location`, `customer`.`location_id`) " +
+          "LEFT JOIN `lens_stock` ON `lens_stock`.`lens_id` = `invoice`.`lens_stock_lens_id` " +
           "WHERE `invoice`.`invoice_id` = ?",
         [invoiceId],
         (err, result) => {
@@ -272,13 +307,20 @@ const loadCompanyHeaderData = async (req, res) => {
 };
 
 const loadCompanystocks = async (req, res) => {
+  if (!requireSession(req, res)) return;
   const db = getAppDb(req.session.user.db_name); // ✅ moved inside
   const invoice_id = req.params.id;
 
   try {
     const result = await new Promise((resolve, reject) => {
       db.query(
-        "SELECT `Category`,`brand_name`,`invoice_item`.`qty`,`saling_price`,`product_id`,`product_name`,`sub_category` FROM `invoice_item` " +
+        "SELECT `Category`,`brand_name`,`invoice_item`.`qty`, " +
+          // the price on the invoice, not today's stock price (the stock price may have changed since)
+          "CASE WHEN `invoice`.`frame_total` > 0 AND " +
+          "(SELECT COUNT(*) FROM `invoice_item` `x` WHERE `x`.`invoice_id` = `invoice`.`invoice_id`) = 1 " +
+          "THEN `invoice`.`frame_total` / GREATEST(`invoice_item`.`qty`, 1) ELSE `stock`.`saling_price` END AS `saling_price`, " +
+          "`product_id`,`product_name`,`sub_category` FROM `invoice_item` " +
+          "INNER JOIN `invoice` ON `invoice`.`invoice_id` = `invoice_item`.`invoice_id` " +
           "INNER JOIN `stock` ON `invoice_item`.`stock_id` = `stock`.`id` " +
           "INNER JOIN `product` ON `product`.`intid` = `stock`.`product_intid` " +
           "INNER JOIN `brand` ON `product`.`brand_id` = `brand`.`id` " +
@@ -325,14 +367,10 @@ const getBillDetails = async (req, res) => {
     );
 
   try {
-    // 1. invoice + customer + status + location
+    // 1. invoice + location (the customer is loaded separately below)
     const inv = await q(
-      "SELECT i.*, c.name AS customer_name, c.email AS customer_email, " +
-        "c.address_line1, c.address_line2, c.mobile2, c.telephone_land, c.nic, " +
-        "ps.status_name, l.location_name " +
+      "SELECT i.*, l.location_name " +
         "FROM invoice i " +
-        "INNER JOIN customer c ON c.mobile = i.customer_mobile " +
-        "LEFT JOIN payment_status ps ON ps.id = i.payment_status_id " +
         "LEFT JOIN location l ON l.id = i.invoice_location " +
         "WHERE i.invoice_id = ?",
       [invoiceId],
@@ -340,6 +378,12 @@ const getBillDetails = async (req, res) => {
     if (!inv.length)
       return res.status(404).json({ error: "Invoice not found" });
     const i = inv[0];
+
+    // SELECT * so the page still works on databases that do not have every customer column
+    const cust = await q("SELECT * FROM customer WHERE mobile = ?", [
+      i.customer_mobile,
+    ]);
+    const c = cust.length ? cust[0] : {};
 
     // 2. prescription (only when the invoice has one)
     let prescription = null;
@@ -420,7 +464,18 @@ const getBillDetails = async (req, res) => {
         [i.lens_stock_lens_id],
       );
       const qty = Number(i.lens_Qty) || 0;
-      const unit = l.length ? Number(l[0].lens_price) || 0 : 0;
+      let unit = l.length ? Number(l[0].lens_price) || 0 : 0;
+      // the unit price charged at the time of the sale (lens_stock may have a newer price)
+      try {
+        const sold = await q(
+          "SELECT lens_item_price FROM invoiced_lens WHERE invoice_invoice_id = ? ORDER BY invoiced_lens LIMIT 1",
+          [invoiceId],
+        );
+        if (sold.length && Number(sold[0].lens_item_price) > 0)
+          unit = Number(sold[0].lens_item_price);
+      } catch (e) {
+        /* older databases have no invoiced_lens table – keep the stock price */
+      }
       lens = {
         lensId: i.lens_stock_lens_id,
         code: l.length ? l[0].lens_code : "",
@@ -451,17 +506,23 @@ const getBillDetails = async (req, res) => {
     }));
     const paidHistory = _round2(payments.reduce((s, p) => s + p.amount, 0));
 
-    // 6. totals (invoice.subtotal is the net amount after discount)
-    const net = _round2(i.subtotal);
+    // 6. totals (invoice.subtotal is the net amount after discount; it can hold "10,000.00")
+    const net = _round2(parseMoney(i.subtotal));
     const discount = _round2(i.discount);
-    const due = _round2(i.total_price);
+    const savedDue = _round2(i.total_price);
+    // the payment history is the truth: due and status follow it
+    const due = _round2(net - paidHistory);
+    const statusId = due <= 0 ? 2 : 1;
+    const st = await q("SELECT status_name FROM payment_status WHERE id = ?", [
+      statusId,
+    ]);
 
     res.json({
       invoice: {
         id: i.invoice_id,
         date: _fmtDate(i.date),
-        status: i.status_name || "",
-        statusId: i.payment_status_id,
+        status: st.length ? st[0].status_name : "",
+        statusId,
         location: i.location_name || "",
         deliveryDate: _fmtDate(i.delivery_date),
         deliveryTime: i.delivery_time
@@ -469,13 +530,13 @@ const getBillDetails = async (req, res) => {
           : "",
       },
       customer: {
-        name: i.customer_name,
+        name: c.name,
         mobile: i.customer_mobile,
-        mobile2: i.mobile2,
-        landline: i.telephone_land,
-        email: i.customer_email,
-        nic: i.nic,
-        address: [i.address_line1, i.address_line2].filter(Boolean).join(", "),
+        mobile2: c.mobile2,
+        landline: c.telephone_land,
+        email: c.email,
+        nic: c.nic,
+        address: [c.address_line1, c.address_line2].filter(Boolean).join(", "),
       },
       prescription,
       items,
@@ -490,8 +551,8 @@ const getBillDetails = async (req, res) => {
         net,
         paid: paidHistory,
         due,
-        // true when the saved due amount does not match net - payment history
-        dueMismatch: Math.abs(_round2(net - paidHistory) - due) > 0.01,
+        // true when the saved due amount (invoice.total_price) does not match net - payment history
+        dueMismatch: Math.abs(savedDue - due) > 0.01,
       },
     });
   } catch (err) {

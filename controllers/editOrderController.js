@@ -12,6 +12,15 @@ class UserError extends Error {
 
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 
+// invoice.subtotal is a VARCHAR, so old rows can hold "10,000.00" – Number() would turn that into NaN
+const parseMoney = (v) => {
+  const n = parseFloat(String(v === null || v === undefined ? "" : v).replace(/,/g, ""));
+  return Number.isFinite(n) ? n : 0;
+};
+
+// same rule as the Java app: nothing left to pay = Complete (2), otherwise Pending (1)
+const statusFor = (due) => (due <= 0 ? 2 : 1);
+
 const PAYMENT_METHODS = ["Cash", "Card", "Bank Deposit", "Online Bank Transfer", "MintPay", "KOKO"];
 
 // Accepts either the method name ("Cash") or an old numeric id ("1")
@@ -59,6 +68,12 @@ const userLocationId = async (db, req) => {
 
 /* ───────────── data loaders ───────────── */
 
+// some client databases may not have the newer tables yet
+async function hasTable(db, name) {
+  const r = await run(db, "SHOW TABLES LIKE ?", [name]);
+  return r.length > 0;
+}
+
 async function getInvoice(db, invoiceId) {
   const inv = await run(
     db,
@@ -73,7 +88,7 @@ async function getInvoice(db, invoiceId) {
     db,
     "SELECT `ii`.`stock_id`, `s`.`product_intid`, `s`.`saling_price` " +
       "FROM `invoice_item` `ii` LEFT JOIN `stock` `s` ON `s`.`id` = `ii`.`stock_id` " +
-      "WHERE `ii`.`invoice_id` = ? LIMIT 1",
+      "WHERE `ii`.`invoice_id` = ? ORDER BY `ii`.`id` LIMIT 1",
     [invoiceId]
   );
   return { invoice: inv[0], item: items.length ? items[0] : null };
@@ -81,7 +96,8 @@ async function getInvoice(db, invoiceId) {
 
 // The saved frame / lens prices (the invoice keeps its own price if the stock price changed later)
 async function getOriginals(db, invoice, item) {
-  const stockId = item && item.stock_id !== null ? String(item.stock_id) : "";
+  // invoice_item.stock_id defaults to 0, which means "no frame"
+  const stockId = item && Number(item.stock_id) > 0 ? String(item.stock_id) : "";
   let framePrice = 0;
   if (stockId) {
     framePrice = Number(invoice.frame_total) > 0 ? Number(invoice.frame_total) : Number(item.saling_price) || 0;
@@ -102,6 +118,15 @@ async function getOriginals(db, invoice, item) {
       lensUnit = Number(l[0].lens_price) || 0;
       lensCode = l[0].lens_code;
       supplier = l[0].Supplier_Name;
+    }
+    // the unit price that was charged when the order was made (lens_stock may have a newer price now)
+    if (await hasTable(db, "invoiced_lens")) {
+      const il = await run(
+        db,
+        "SELECT `lens_item_price` FROM `invoiced_lens` WHERE `invoice_invoice_id` = ? ORDER BY `invoiced_lens` LIMIT 1",
+        [invoice.invoice_id]
+      );
+      if (il.length && Number(il[0].lens_item_price) > 0) lensUnit = Number(il[0].lens_item_price);
     }
     lensTotal = Number(invoice.lenstotal) > 0 ? Number(invoice.lenstotal) : round2(lensUnit * lensQty);
   }
@@ -175,13 +200,14 @@ async function recalcPayments(db, invoiceId) {
   const paid = await getPaid(db, invoiceId);
   const inv = await run(db, "SELECT `subtotal` FROM `invoice` WHERE `invoice_id` = ?", [invoiceId]);
   if (!inv.length) throw new UserError("Invoice not found.", 404);
-  const due = round2((Number(inv[0].subtotal) || 0) - paid);
+  const due = round2(parseMoney(inv[0].subtotal) - paid);
+  const statusId = statusFor(due);
   await run(
     db,
-    "UPDATE `invoice` SET `advance_payment` = ?, `payment_amount` = ?, `total_price` = ? WHERE `invoice_id` = ?",
-    [String(paid), String(paid), String(due), invoiceId]
+    "UPDATE `invoice` SET `advance_payment` = ?, `payment_amount` = ?, `total_price` = ?, `payment_status_id` = ? WHERE `invoice_id` = ?",
+    [String(paid), String(paid), String(due), statusId, invoiceId]
   );
-  return { paid, due };
+  return { paid, due, statusId };
 }
 
 /* ───────────── handlers ───────────── */
@@ -375,14 +401,15 @@ const saveOrder = async (req, res) => {
     }
 
     let lensTotal = 0;
+    let lensUnit = 0;
     if (lensId) {
       const l = await run(db, "SELECT `lens_price` FROM `lens_stock` WHERE `lens_id` = ?", [lensId]);
       if (!l.length) throw new UserError("Selected lens was not found. Please select a lens from the table.");
       if (!(lensQty > 0)) throw new UserError("Lens quantity must be 1 or more.");
-      lensTotal =
-        lensId === orig.lensId && lensQty === orig.lensQty
-          ? orig.lensTotal
-          : round2((Number(l[0].lens_price) || 0) * lensQty);
+      const sameLens = lensId === orig.lensId;
+      // same lens keeps the price it was sold at; a newly picked lens uses today's price
+      lensUnit = sameLens ? orig.lensUnit : Number(l[0].lens_price) || 0;
+      lensTotal = sameLens && lensQty === orig.lensQty ? orig.lensTotal : round2(lensUnit * lensQty);
     }
 
     // 2. recalculate everything from the payment history, then check the balance
@@ -424,20 +451,51 @@ const saveOrder = async (req, res) => {
         db,
         "UPDATE `invoice` SET `total_price` = ?, `frame_total` = ?, `advance_payment` = ?, `payment_amount` = ?, " +
           "`discount` = ?, `discount_percentage` = ?, `subtotal` = ?, `lenstotal` = ?, " +
-          "`lens_stock_lens_id` = ?, `lens_Qty` = ?" + extraSet + " WHERE `invoice_id` = ?",
+          "`lens_stock_lens_id` = ?, `lens_Qty` = ?, `payment_status_id` = ?" + extraSet + " WHERE `invoice_id` = ?",
         [
           String(t.due), String(framePrice), String(paid), String(paid),
           String(t.discount), t.discountPct, String(t.net), String(lensTotal),
-          lensId || null, String(lensId ? lensQty : 0), invoiceId,
+          lensId || null, String(lensId ? lensQty : 0), statusFor(t.due), invoiceId,
         ]
       );
+
+      // 5. keep the lens line (invoiced_lens) in step with the invoice, like OrderMaking does
+      if (await hasTable(db, "invoiced_lens")) {
+        const lines = await run(
+          db,
+          "SELECT `invoiced_lens` FROM `invoiced_lens` WHERE `invoice_invoice_id` = ? ORDER BY `invoiced_lens`",
+          [invoiceId]
+        );
+        if (!lensId) {
+          if (lines.length) await run(db, "DELETE FROM `invoiced_lens` WHERE `invoice_invoice_id` = ?", [invoiceId]);
+        } else if (lines.length) {
+          await run(
+            db,
+            "UPDATE `invoiced_lens` SET `lens_item_price` = ?, `qty` = ?, `lens_stock_lens_id` = ? WHERE `invoiced_lens` = ?",
+            [lensUnit, lensQty, lensId, lines[0].invoiced_lens]
+          );
+          if (lines.length > 1) {
+            await run(
+              db,
+              "DELETE FROM `invoiced_lens` WHERE `invoice_invoice_id` = ? AND `invoiced_lens` <> ?",
+              [invoiceId, lines[0].invoiced_lens]
+            );
+          }
+        } else {
+          await run(
+            db,
+            "INSERT INTO `invoiced_lens` (`lens_item_price`, `qty`, `lens_stock_lens_id`, `invoice_invoice_id`) VALUES (?, ?, ?, ?)",
+            [lensUnit, lensQty, lensId, invoiceId]
+          );
+        }
+      }
       await commit(db);
     } catch (e) {
       await rollback(db);
       throw e;
     }
 
-    // 5. activity log (priority 1, same as the Java app) – never blocks the save
+    // 6. activity log (priority 1, same as the Java app) – never blocks the save
     try {
       const u = req.session.user;
       await run(

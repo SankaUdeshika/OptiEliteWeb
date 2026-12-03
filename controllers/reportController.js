@@ -321,8 +321,15 @@ exports.getDailyTrend = async (req, res) => {
       return obj;
     };
 
-    const toDateStr = (d) =>
-      d instanceof Date ? d.toISOString().split("T")[0] : d;
+    // Format using LOCAL date parts. toISOString() converts to UTC first, which
+    // shifts the date back by one day when the server runs ahead of UTC (e.g. Sri Lanka, UTC+5:30).
+    const toDateStr = (d) => {
+      if (!(d instanceof Date)) return d;
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
 
     const ensureRow = (dateStr) => {
       if (!dateMap.has(dateStr)) {
@@ -815,6 +822,578 @@ exports.exportMonthlyReport = async (req, res) => {
     }
   } catch (error) {
     console.error("Error in exportMonthlyReport:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+/* ======================================================================
+ * EXPENSES / WALLET / PETTY CASH REPORT SECTIONS
+ * ====================================================================== */
+
+const PETTY_CASH_DEPOSIT = 1;
+const PETTY_CASH_WITHDRAW = 2;
+
+function runQuery(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.query(sql, params, (err, results) =>
+      err ? reject(err) : resolve(results),
+    );
+  });
+}
+
+// "2026-05" -> { startDate, endDate }  (null if the format is wrong)
+function getMonthRange(yearMonth) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth || "")) return null;
+  const [year, month] = yearMonth.split("-");
+  const lastDay = new Date(Number(year), Number(month), 0).getDate();
+  return {
+    startDate: `${year}-${month}-01`,
+    endDate: `${year}-${month}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+const toNum = (v) => parseFloat(v) || 0;
+const round2 = (v) => Math.round((toNum(v) + Number.EPSILON) * 100) / 100;
+
+// ---------- 1) EXPENSES ----------
+async function buildExpensesData(db, startDate, endDate) {
+  const items = await runQuery(
+    db,
+    `SELECT
+        ri.report_item_id,
+        DATE_FORMAT(dr.date, '%Y-%m-%d') AS expense_date,
+        ri.description,
+        COALESCE(ri.amount, 0) AS amount,
+        dr.location_id,
+        COALESCE(l.branch_name, l.location_name) AS branch_name,
+        TRIM(CONCAT_WS(' ', u.fname, u.lname)) AS recorded_by
+     FROM report_item ri
+     INNER JOIN daily_report dr ON dr.report_id = ri.daily_report_report_id
+     LEFT JOIN location l ON l.id = dr.location_id
+     LEFT JOIN users u ON u.id = dr.users_id
+     WHERE dr.date BETWEEN ? AND ?
+     ORDER BY dr.date DESC, ri.report_item_id DESC`,
+    [startDate, endDate],
+  );
+
+  const byDay = {};
+  const byBranch = {};
+  let total = 0;
+
+  const cleanItems = items.map((r) => {
+    const amount = toNum(r.amount);
+    total += amount;
+
+    byDay[r.expense_date] = (byDay[r.expense_date] || 0) + amount;
+
+    const key = r.location_id;
+    if (!byBranch[key]) {
+      byBranch[key] = {
+        location_id: key,
+        branch_name: r.branch_name || `Location #${key}`,
+        total: 0,
+        count: 0,
+      };
+    }
+    byBranch[key].total += amount;
+    byBranch[key].count += 1;
+
+    return {
+      report_item_id: r.report_item_id,
+      expense_date: r.expense_date,
+      description: r.description,
+      amount: round2(amount),
+      branch_name: r.branch_name || `Location #${r.location_id}`,
+      recorded_by: r.recorded_by || "-",
+    };
+  });
+
+  return {
+    summary: { totalExpenses: round2(total), expenseCount: cleanItems.length },
+    byDay: Object.keys(byDay)
+      .sort()
+      .map((d) => ({ date: d, total: round2(byDay[d]) })),
+    byBranch: Object.values(byBranch)
+      .map((b) => ({ ...b, total: round2(b.total) }))
+      .sort((a, b) => b.total - a.total),
+    items: cleanItems,
+  };
+}
+
+// ---------- 2) PETTY CASH ----------
+async function buildPettyCashData(db, startDate, endDate) {
+  const [balances, history] = await Promise.all([
+    runQuery(
+      db,
+      `SELECT l.id AS location_id,
+              COALESCE(l.branch_name, l.location_name) AS branch_name,
+              COALESCE(SUM(pw.petty_cash_ballance), 0) AS balance
+       FROM location l
+       LEFT JOIN petty_cash_wallet pw ON pw.location_id = l.id
+       GROUP BY l.id, l.branch_name, l.location_name
+       ORDER BY l.id`,
+    ),
+    runQuery(
+      db,
+      `SELECT
+          h.petty_cash_history_id,
+          DATE_FORMAT(h.date, '%Y-%m-%d') AS txn_date,
+          TIME_FORMAT(h.time, '%H:%i') AS txn_time,
+          h.petty_cash_status_petty_cash_status_id AS status_id,
+          s.pc_status AS status_name,
+          COALESCE(h.amount, 0) AS amount,
+          h.location_id,
+          COALESCE(l.branch_name, l.location_name) AS branch_name,
+          COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.fname, u.lname)), ''), u.username) AS done_by
+       FROM petty_cash_history h
+       INNER JOIN petty_cash_status s ON s.petty_cash_status_id = h.petty_cash_status_petty_cash_status_id
+       LEFT JOIN users u ON u.id = h.users_id
+       LEFT JOIN location l ON l.id = h.location_id
+       WHERE h.date BETWEEN ? AND ?
+       ORDER BY h.date DESC, h.time DESC, h.petty_cash_history_id DESC`,
+      [startDate, endDate],
+    ),
+  ]);
+
+  let totalDeposits = 0;
+  let totalWithdrawals = 0;
+  const perBranch = {};
+
+  balances.forEach((b) => {
+    perBranch[b.location_id] = {
+      location_id: b.location_id,
+      branch_name: b.branch_name,
+      balance: round2(b.balance),
+      deposits: 0,
+      withdrawals: 0,
+    };
+  });
+
+  const transactions = history.map((h) => {
+    const amount = toNum(h.amount);
+    const branch = perBranch[h.location_id];
+    if (h.status_id === PETTY_CASH_DEPOSIT) {
+      totalDeposits += amount;
+      if (branch) branch.deposits += amount;
+    } else if (h.status_id === PETTY_CASH_WITHDRAW) {
+      totalWithdrawals += amount;
+      if (branch) branch.withdrawals += amount;
+    }
+    return {
+      id: h.petty_cash_history_id,
+      date: h.txn_date,
+      time: h.txn_time,
+      type: h.status_id === PETTY_CASH_WITHDRAW ? "Withdraw" : "Deposit",
+      amount: round2(amount),
+      branch_name: h.branch_name || `Location #${h.location_id}`,
+      done_by: h.done_by || "-",
+    };
+  });
+
+  const branches = Object.values(perBranch).map((b) => ({
+    ...b,
+    deposits: round2(b.deposits),
+    withdrawals: round2(b.withdrawals),
+  }));
+
+  return {
+    summary: {
+      totalDeposits: round2(totalDeposits),
+      totalWithdrawals: round2(totalWithdrawals),
+      netChange: round2(totalDeposits - totalWithdrawals),
+      currentBalance: round2(branches.reduce((sum, b) => sum + b.balance, 0)),
+    },
+    branches,
+    transactions,
+  };
+}
+
+// ---------- 3) WALLET (profit wallet) ----------
+async function buildWalletData(db, startDate, endDate, expensesData) {
+  const [balances, dailyEarned, branchEarned] = await Promise.all([
+    runQuery(
+      db,
+      `SELECT l.id AS location_id,
+              COALESCE(l.branch_name, l.location_name) AS branch_name,
+              COALESCE(SUM(w.amount), 0) AS balance
+       FROM location l
+       LEFT JOIN wallet w ON w.location_id = l.id
+       GROUP BY l.id, l.branch_name, l.location_name
+       ORDER BY l.id`,
+    ),
+    runQuery(
+      db,
+      `SELECT DATE_FORMAT(aph.date, '%Y-%m-%d') AS day,
+              COALESCE(SUM(aph.paid_amount), 0) AS earned,
+              COUNT(*) AS payment_count
+       FROM advance_payment_history aph
+       WHERE aph.date BETWEEN ? AND ?
+       GROUP BY aph.date
+       ORDER BY aph.date`,
+      [startDate, endDate],
+    ),
+    runQuery(
+      db,
+      `SELECT aph.location_id, COALESCE(SUM(aph.paid_amount), 0) AS earned
+       FROM advance_payment_history aph
+       WHERE aph.date BETWEEN ? AND ?
+       GROUP BY aph.location_id`,
+      [startDate, endDate],
+    ),
+  ]);
+
+  const expenseByDay = {};
+  expensesData.byDay.forEach((d) => (expenseByDay[d.date] = d.total));
+  const expenseByBranch = {};
+  expensesData.byBranch.forEach(
+    (b) => (expenseByBranch[b.location_id] = b.total),
+  );
+
+  const earnedByBranch = {};
+  branchEarned.forEach(
+    (r) => (earnedByBranch[r.location_id] = toNum(r.earned)),
+  );
+
+  // one row per day that has earnings OR expenses
+  const dayMap = {};
+  dailyEarned.forEach((r) => {
+    dayMap[r.day] = {
+      date: r.day,
+      earned: toNum(r.earned),
+      payment_count: r.payment_count,
+      expenses: 0,
+    };
+  });
+  Object.keys(expenseByDay).forEach((d) => {
+    if (!dayMap[d])
+      dayMap[d] = { date: d, earned: 0, payment_count: 0, expenses: 0 };
+    dayMap[d].expenses = expenseByDay[d];
+  });
+
+  const daily = Object.values(dayMap)
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .map((d) => ({
+      date: d.date,
+      earned: round2(d.earned),
+      payment_count: d.payment_count,
+      expenses: round2(d.expenses),
+      net: round2(d.earned - d.expenses),
+    }));
+
+  const branches = balances.map((b) => {
+    const earned = earnedByBranch[b.location_id] || 0;
+    const expenses = expenseByBranch[b.location_id] || 0;
+    return {
+      location_id: b.location_id,
+      branch_name: b.branch_name,
+      earned: round2(earned),
+      expenses: round2(expenses),
+      net: round2(earned - expenses),
+      current_balance: round2(b.balance),
+    };
+  });
+
+  const totalEarned = daily.reduce((s, d) => s + d.earned, 0);
+  const totalExpenses = daily.reduce((s, d) => s + d.expenses, 0);
+
+  return {
+    summary: {
+      totalEarned: round2(totalEarned),
+      totalExpenses: round2(totalExpenses),
+      netProfit: round2(totalEarned - totalExpenses),
+      currentBalance: round2(
+        branches.reduce((s, b) => s + b.current_balance, 0),
+      ),
+    },
+    daily,
+    branches,
+  };
+}
+
+// ---------- ROUTE HANDLERS ----------
+exports.getExpensesReport = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  }
+  try {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: "yearMonth parameter is required (format: YYYY-MM)",
+        });
+    }
+    const data = await buildExpensesData(db, range.startDate, range.endDate);
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("Error in getExpensesReport:", error);
+    res
+      .status(500)
+      .json({
+        success: false,
+        error: error.message || "Internal server error",
+      });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+exports.getPettyCashReport = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  }
+  try {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: "yearMonth parameter is required (format: YYYY-MM)",
+        });
+    }
+    const data = await buildPettyCashData(db, range.startDate, range.endDate);
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("Error in getPettyCashReport:", error);
+    res
+      .status(500)
+      .json({
+        success: false,
+        error: error.message || "Internal server error",
+      });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+exports.getWalletReport = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  }
+  try {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: "yearMonth parameter is required (format: YYYY-MM)",
+        });
+    }
+    const expenses = await buildExpensesData(
+      db,
+      range.startDate,
+      range.endDate,
+    );
+    const data = await buildWalletData(
+      db,
+      range.startDate,
+      range.endDate,
+      expenses,
+    );
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("Error in getWalletReport:", error);
+    res
+      .status(500)
+      .json({
+        success: false,
+        error: error.message || "Internal server error",
+      });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+// One call that returns all three sections (used by the report page)
+exports.getCashSections = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  }
+  try {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
+      return res
+        .status(400)
+        .json({
+          success: false,
+          error: "yearMonth parameter is required (format: YYYY-MM)",
+        });
+    }
+    const expenses = await buildExpensesData(
+      db,
+      range.startDate,
+      range.endDate,
+    );
+    const [wallet, pettyCash] = await Promise.all([
+      buildWalletData(db, range.startDate, range.endDate, expenses),
+      buildPettyCashData(db, range.startDate, range.endDate),
+    ]);
+    res.json({ success: true, data: { expenses, wallet, pettyCash } });
+  } catch (error) {
+    console.error("Error in getCashSections:", error);
+    res
+      .status(500)
+      .json({
+        success: false,
+        error: error.message || "Internal server error",
+      });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+/* ======================================================================
+ * COLLECTED PAYMENTS - every payment received in a date range, invoice by invoice
+ * GET /api/monthly-report/collected-payments?from=YYYY-MM-DD&to=YYYY-MM-DD[&methodId=1]
+ * ====================================================================== */
+const isIsoDate = (s) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !isNaN(new Date(s + "T00:00:00"));
+
+exports.getCollectedPayments = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db) {
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  }
+  try {
+    const { from, to } = req.query;
+    if (!isIsoDate(from) || !isIsoDate(to)) {
+      return res.status(400).json({
+        success: false,
+        error: "Both 'from' and 'to' dates are required (format: YYYY-MM-DD)",
+      });
+    }
+    if (from > to) {
+      return res.status(400).json({
+        success: false,
+        error: "The 'From' date must be on or before the 'To' date.",
+      });
+    }
+    const days = (new Date(to) - new Date(from)) / 86400000;
+    if (days > 366) {
+      return res.status(400).json({
+        success: false,
+        error: "Please choose a date range of one year or less.",
+      });
+    }
+
+    // optional payment method filter
+    const params = [from, to];
+    let methodSql = "";
+    if (req.query.methodId !== undefined && req.query.methodId !== "") {
+      const methodId = Number(req.query.methodId);
+      if (!/^\d+$/.test(String(req.query.methodId))) {
+        return res
+          .status(400)
+          .json({ success: false, error: "Invalid payment method." });
+      }
+      methodSql = " AND aph.payment_method = ?";
+      params.push(methodId);
+    }
+
+    const [rows, methods] = await Promise.all([
+      runQuery(
+        db,
+        `SELECT
+            aph.idadvance_payment_history AS payment_id,
+            DATE_FORMAT(aph.date, '%Y-%m-%d') AS pay_date,
+            TIME_FORMAT(aph.time, '%H:%i') AS pay_time,
+            aph.invoice_invoice_id AS invoice_id,
+            COALESCE(aph.paid_amount, 0) AS amount,
+            aph.payment_method AS payment_method_id,
+            COALESCE(pm.payment_name, CONCAT('Method #', aph.payment_method)) AS payment_method_name,
+            aph.payment_info,
+            c.name AS customer_name,
+            c.mobile AS customer_mobile,
+            COALESCE(l.branch_name, l.location_name) AS branch_name,
+            CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(15,2)) AS invoice_total,
+            (SELECT COALESCE(SUM(a2.paid_amount), 0)
+               FROM advance_payment_history a2
+              WHERE a2.invoice_invoice_id = aph.invoice_invoice_id) AS invoice_paid_total
+         FROM advance_payment_history aph
+         LEFT JOIN payment_method pm ON pm.Payment_id = aph.payment_method
+         LEFT JOIN invoice i ON i.invoice_id = aph.invoice_invoice_id
+         LEFT JOIN customer c ON c.mobile = i.customer_mobile
+         LEFT JOIN location l ON l.id = aph.location_id
+         WHERE aph.date BETWEEN ? AND ?${methodSql}
+         ORDER BY aph.date DESC, aph.time DESC, aph.idadvance_payment_history DESC`,
+        params,
+      ),
+      runQuery(
+        db,
+        "SELECT Payment_id AS id, payment_name AS name FROM payment_method ORDER BY Payment_id",
+      ),
+    ]);
+
+    const invoices = new Set();
+    const byMethod = {};
+    let total = 0;
+
+    const payments = rows.map((r) => {
+      const amount = toNum(r.amount);
+      total += amount;
+      invoices.add(r.invoice_id);
+      const key = r.payment_method_name;
+      if (!byMethod[key]) byMethod[key] = { method: key, total: 0, count: 0 };
+      byMethod[key].total += amount;
+      byMethod[key].count += 1;
+      return {
+        payment_id: r.payment_id,
+        date: r.pay_date,
+        time: r.pay_time,
+        invoice_id: r.invoice_id,
+        amount: round2(amount),
+        payment_method: r.payment_method_name,
+        payment_info: r.payment_info || "",
+        customer_name: r.customer_name || "-",
+        customer_mobile: r.customer_mobile || "",
+        branch_name: r.branch_name || "-",
+        invoice_total: round2(r.invoice_total),
+        invoice_paid_total: round2(r.invoice_paid_total),
+      };
+    });
+
+    res.json({
+      success: true,
+      data: {
+        from,
+        to,
+        summary: {
+          totalCollected: round2(total),
+          paymentCount: payments.length,
+          invoiceCount: invoices.size,
+        },
+        byMethod: Object.values(byMethod)
+          .map((m) => ({ ...m, total: round2(m.total) }))
+          .sort((a, b) => b.total - a.total),
+        methods,
+        payments,
+      },
+    });
+  } catch (error) {
+    console.error("Error in getCollectedPayments:", error);
     res.status(500).json({
       success: false,
       error: error.message || "Internal server error",

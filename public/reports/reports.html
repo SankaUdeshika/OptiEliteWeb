@@ -298,10 +298,160 @@
           padding: 12px 14px;
         }
       }
+
+      /* ── back button ── */
+      .btn-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: #2c7da0;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 10px 20px;
+        border-radius: 40px;
+        text-decoration: none;
+        box-shadow: 0 2px 6px rgba(44, 125, 160, 0.2);
+        transition: all 0.2s;
+      }
+      .btn-back:hover {
+        background: #1f5e7c;
+      }
+
+      /* ── collected payments panel ── */
+      [hidden] {
+        display: none !important;
+      }
+      .btn-generate.alt {
+        background: #fff;
+        color: #2c7da0;
+        border: 1px solid #2c7da0;
+        box-shadow: none;
+      }
+      .btn-generate.alt:hover {
+        background: #eef6fa;
+      }
+      .range-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 16px;
+        padding: 20px 28px 8px;
+      }
+      .range-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .range-field label {
+        font-size: 12px;
+        font-weight: 600;
+        color: #4a5b7a;
+      }
+      .range-field input,
+      .range-field select {
+        border: 1px solid #cfdfed;
+        border-radius: 40px;
+        padding: 8px 16px;
+        font-size: 14px;
+        font-family: "Inter", sans-serif;
+        background: #fff;
+        outline: none;
+        min-width: 160px;
+      }
+      .range-field input:focus,
+      .range-field select:focus {
+        border-color: #2c7da0;
+        box-shadow: 0 0 0 3px rgba(44, 125, 160, 0.2);
+      }
+      .pill-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px 28px 4px;
+        align-items: center;
+      }
+      .pill {
+        border: 1px solid #cfdfed;
+        background: #fff;
+        color: #40587c;
+        border-radius: 40px;
+        padding: 6px 14px;
+        font-size: 12px;
+        font-weight: 600;
+        font-family: "Inter", sans-serif;
+        cursor: pointer;
+        transition: all 0.15s;
+      }
+      .pill:hover {
+        border-color: #2c7da0;
+        color: #2c7da0;
+      }
+      .pill.active {
+        background: #2c7da0;
+        border-color: #2c7da0;
+        color: #fff;
+      }
+      .pill-row .spacer {
+        flex: 1;
+      }
+      .pay-summary {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 14px 28px 6px;
+      }
+      .pay-chip {
+        background: #f4f8fc;
+        border: 1px solid #e3ecf5;
+        border-radius: 18px;
+        padding: 10px 16px;
+        min-width: 140px;
+      }
+      .pay-chip .k {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: #6c7e9e;
+        font-weight: 600;
+      }
+      .pay-chip .v {
+        font-size: 18px;
+        font-weight: 700;
+        color: #0f2b3d;
+        margin-top: 2px;
+      }
+      .pay-chip.main {
+        background: #e9f4f8;
+        border-color: #cfe5ef;
+      }
+      .pay-empty {
+        padding: 36px;
+        text-align: center;
+        color: #6c7e9e;
+        font-size: 14px;
+      }
+      .pay-error {
+        padding: 18px 28px;
+        color: #b91c1c;
+        font-size: 14px;
+      }
+      .cell-sub {
+        display: block;
+        font-size: 11px;
+        color: #8a98b3;
+        font-weight: 400;
+      }
     </style>
   </head>
   <body>
     <div class="report-container">
+      <div style="margin-bottom: 10px">
+        <a href="/" class="btn-back">
+          <i class="fas fa-arrow-left"></i> Back to Dashboard
+        </a>
+        
+      </div>
       <div class="report-header">
         <div class="title-section">
           <h1>
@@ -328,11 +478,85 @@
           <button id="generateBtn" class="btn-generate">
             <i class="fas fa-sync-alt"></i> Generate Report
           </button>
+          <button id="paymentsBtn" class="btn-generate alt" type="button">
+            <i class="fas fa-list-ul"></i> Collected Payments
+          </button>
         </div>
       </div>
 
       <!-- KPI summary loaded dynamically -->
       <div id="kpiContainer" class="kpi-grid"></div>
+
+      <!-- Collected payments: pick a date range, see every payment invoice by invoice -->
+      <div id="paymentsPanel" class="report-card" hidden>
+        <div class="card-header">
+          <h2>
+            <i class="fas fa-hand-holding-usd"></i> Collected Payments · Invoice
+            by Invoice
+          </h2>
+          <button type="button" class="pill" id="payClose">
+            <i class="fas fa-times"></i> Close
+          </button>
+        </div>
+
+        <div class="pill-row" id="payPresets">
+          <button type="button" class="pill" data-range="today">Today</button>
+          <button type="button" class="pill" data-range="yesterday">
+            Yesterday
+          </button>
+          <button type="button" class="pill" data-range="last7">
+            Last 7 days
+          </button>
+          <button type="button" class="pill" data-range="month">
+            This month
+          </button>
+          <button type="button" class="pill" data-range="lastMonth">
+            Last month
+          </button>
+        </div>
+
+        <div class="range-bar">
+          <div class="range-field">
+            <label for="payFrom">From</label>
+            <input type="date" id="payFrom" />
+          </div>
+          <div class="range-field">
+            <label for="payTo">To</label>
+            <input type="date" id="payTo" />
+          </div>
+          <div class="range-field">
+            <label for="payMethod">Payment method</label>
+            <select id="payMethod">
+              <option value="">All methods</option>
+            </select>
+          </div>
+          <button type="button" class="btn-generate" id="payApply">
+            <i class="fas fa-search"></i> Show payments
+          </button>
+        </div>
+
+        <div id="paySummary" class="pay-summary"></div>
+
+        <div class="pill-row" id="payViewRow" hidden>
+          <button type="button" class="pill active" data-view="payments">
+            Each payment
+          </button>
+          <button type="button" class="pill" data-view="invoices">
+            By invoice
+          </button>
+          <span class="spacer"></span>
+          <button type="button" class="pill" id="payExport">
+            <i class="fas fa-file-csv"></i> Export CSV
+          </button>
+        </div>
+
+        <div class="table-wrapper" id="payTable">
+          <div class="pay-empty">
+            Choose a date range and press “Show payments”.
+          </div>
+        </div>
+        <div class="footer-note" id="payFooter"></div>
+      </div>
 
       <!-- Monthly detailed breakdown: By payment method, etc -->
       <div id="reportDetails"></div>
@@ -384,6 +608,177 @@
         );
         if (!response.ok) throw new Error("Failed to fetch daily trend");
         return await response.json();
+      }
+
+      // ---------- Expenses / Wallet / Petty Cash sections ----------
+      function kpiCard(icon, title, value, sub, cls) {
+        return `
+            <div class="kpi-card">
+                <div class="kpi-title"><i class="${icon}" style="color:#2c7da0;"></i> ${title}</div>
+                <div class="kpi-number ${cls || ""}">${formatMoney(value)}</div>
+                <div class="kpi-sub">${sub}</div>
+            </div>`;
+      }
+
+      function simpleTable(title, icon, headers, rowsHtml, footer) {
+        return `
+            <div class="report-card">
+                <div class="card-header"><h2><i class="${icon}"></i> ${title}</h2></div>
+                <div class="table-wrapper">
+                    <table class="data-table">
+                        <thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
+                        <tbody>${rowsHtml || `<tr><td colspan="${headers.length}" style="text-align:center;">No data for this month</td></tr>`}</tbody>
+                    </table>
+                </div>
+                ${footer ? `<div class="footer-note">${footer}</div>` : ""}
+            </div>`;
+      }
+
+      async function loadCashSections(yearMonth) {
+        const response = await fetch(
+          `/api/monthly-report/cash-sections?yearMonth=${yearMonth}`,
+        );
+        const result = await response.json();
+        if (!result.success) {
+          throw new Error(result.error || "Failed to load cash sections");
+        }
+        const { expenses, wallet, pettyCash } = result.data;
+
+        const net = wallet.summary.netProfit;
+        const kpiHtml =
+          kpiCard(
+            "fas fa-wallet",
+            "Wallet Earnings",
+            wallet.summary.totalEarned,
+            "Payments received this month",
+          ) +
+          kpiCard(
+            "fas fa-file-invoice-dollar",
+            "Total Expenses",
+            expenses.summary.totalExpenses,
+            `${formatNumber(expenses.summary.expenseCount)} expense items`,
+          ) +
+          kpiCard(
+            "fas fa-coins",
+            "Net Profit",
+            net,
+            "Earnings − Expenses",
+            net >= 0 ? "amount-positive" : "amount-negative",
+          ) +
+          kpiCard(
+            "fas fa-piggy-bank",
+            "Petty Cash Balance",
+            pettyCash.summary.currentBalance,
+            `In ${formatMoney(pettyCash.summary.totalDeposits)} · Out ${formatMoney(pettyCash.summary.totalWithdrawals)} this month`,
+          );
+
+        // Wallet: daily
+        const walletDailyRows = wallet.daily
+          .map(
+            (d) => `<tr>
+                <td>${d.date}</td>
+                <td class="amount-positive">${formatMoney(d.earned)}</td>
+                <td>${formatNumber(d.payment_count)}</td>
+                <td class="amount-negative">${formatMoney(d.expenses)}</td>
+                <td class="${d.net >= 0 ? "amount-positive" : "amount-negative"}">${formatMoney(d.net)}</td>
+            </tr>`,
+          )
+          .join("");
+        const walletDailyHtml = simpleTable(
+          "Wallet · Daily Earnings",
+          "fas fa-wallet",
+          ["Date", "Earned", "Payments", "Expenses", "Net"],
+          walletDailyRows,
+          `<strong>Month total:</strong> Earned ${formatMoney(wallet.summary.totalEarned)} · Expenses ${formatMoney(wallet.summary.totalExpenses)} · Net ${formatMoney(net)}`,
+        );
+
+        // Wallet: per branch (with current balance)
+        const walletBranchRows = wallet.branches
+          .map(
+            (b) => `<tr>
+                <td>${escapeHtml(b.branch_name)}</td>
+                <td class="amount-positive">${formatMoney(b.earned)}</td>
+                <td class="amount-negative">${formatMoney(b.expenses)}</td>
+                <td class="${b.net >= 0 ? "amount-positive" : "amount-negative"}">${formatMoney(b.net)}</td>
+                <td><strong>${formatMoney(b.current_balance)}</strong></td>
+            </tr>`,
+          )
+          .join("");
+        const walletBranchHtml = simpleTable(
+          "Wallet · By Branch",
+          "fas fa-store",
+          ["Branch", "Earned", "Expenses", "Net", "Current Wallet Balance"],
+          walletBranchRows,
+          "Current balance is the wallet right now, not the month-end balance",
+        );
+
+        // Expenses list
+        const expenseRows = expenses.items
+          .map(
+            (e) => `<tr>
+                <td>${e.expense_date}</td>
+                <td>${escapeHtml(e.branch_name)}</td>
+                <td style="white-space:normal;">${escapeHtml(e.description)}</td>
+                <td class="amount-negative">${formatMoney(e.amount)}</td>
+                <td>${escapeHtml(e.recorded_by)}</td>
+            </tr>`,
+          )
+          .join("");
+        const expensesHtml = simpleTable(
+          "Expenses",
+          "fas fa-file-invoice-dollar",
+          ["Date", "Branch", "Description", "Amount", "Recorded By"],
+          expenseRows,
+          `<strong>Total expenses:</strong> ${formatMoney(expenses.summary.totalExpenses)}`,
+        );
+
+        // Petty cash: branches + history
+        const pcBranchRows = pettyCash.branches
+          .map(
+            (b) => `<tr>
+                <td>${escapeHtml(b.branch_name)}</td>
+                <td class="amount-positive">${formatMoney(b.deposits)}</td>
+                <td class="amount-negative">${formatMoney(b.withdrawals)}</td>
+                <td><strong>${formatMoney(b.balance)}</strong></td>
+            </tr>`,
+          )
+          .join("");
+        const pcBranchHtml = simpleTable(
+          "Petty Cash · By Branch",
+          "fas fa-piggy-bank",
+          ["Branch", "Deposits", "Withdrawals", "Current Balance"],
+          pcBranchRows,
+          "Current balance is the petty cash right now, not the month-end balance",
+        );
+
+        const pcRows = pettyCash.transactions
+          .map(
+            (t) => `<tr>
+                <td>${t.date} ${t.time}</td>
+                <td>${escapeHtml(t.branch_name)}</td>
+                <td>${t.type}</td>
+                <td class="${t.type === "Deposit" ? "amount-positive" : "amount-negative"}">${formatMoney(t.amount)}</td>
+                <td>${escapeHtml(t.done_by)}</td>
+            </tr>`,
+          )
+          .join("");
+        const pcHistoryHtml = simpleTable(
+          "Petty Cash · Transactions",
+          "fas fa-exchange-alt",
+          ["Date / Time", "Branch", "Type", "Amount", "By"],
+          pcRows,
+          `<strong>Deposits:</strong> ${formatMoney(pettyCash.summary.totalDeposits)} · <strong>Withdrawals:</strong> ${formatMoney(pettyCash.summary.totalWithdrawals)}`,
+        );
+
+        return {
+          kpiHtml,
+          sectionsHtml:
+            walletDailyHtml +
+            walletBranchHtml +
+            expensesHtml +
+            pcBranchHtml +
+            pcHistoryHtml,
+        };
       }
 
       // Render KPI + main report
@@ -649,8 +1044,19 @@
             </div>
         `;
 
+          // 5) Wallet / Expenses / Petty cash (failure here must not break the rest)
+          let cashHtml = "";
+          try {
+            const cash = await loadCashSections(yearMonth);
+            kpiContainer.insertAdjacentHTML("beforeend", cash.kpiHtml);
+            cashHtml = cash.sectionsHtml;
+          } catch (e) {
+            console.warn("Cash sections not available", e);
+            cashHtml = `<div class="insight-box" style="border-left-color:#b91c1c;">Could not load wallet / expenses / petty cash: ${escapeHtml(e.message)}</div>`;
+          }
+
           reportDetailsDiv.innerHTML =
-            breakdownHtml + dailyHtml + branchHtml + insightHtml;
+            breakdownHtml + dailyHtml + branchHtml + cashHtml + insightHtml;
         } catch (error) {
           console.error(error);
           kpiContainer.innerHTML = `<div style="grid-column:1/-1; background:#fff0f0; padding:24px; border-radius:28px; text-align:center; color:#b91c1c;">
@@ -671,6 +1077,326 @@
           return m;
         });
       }
+      // ---------- COLLECTED PAYMENTS (invoice by invoice, any date range) ----------
+      let payData = null; // last response from /collected-payments
+      let payView = "payments"; // "payments" | "invoices"
+
+      const payEl = (id) => document.getElementById(id);
+
+      // YYYY-MM-DD from LOCAL date parts (toISOString() is UTC and can be a day off)
+      function localIso(d) {
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${d.getFullYear()}-${m}-${day}`;
+      }
+
+      function presetRange(name) {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = now.getMonth();
+        if (name === "today") return [localIso(now), localIso(now)];
+        if (name === "yesterday") {
+          const d = new Date(y, m, now.getDate() - 1);
+          return [localIso(d), localIso(d)];
+        }
+        if (name === "last7") {
+          return [localIso(new Date(y, m, now.getDate() - 6)), localIso(now)];
+        }
+        if (name === "lastMonth") {
+          return [localIso(new Date(y, m - 1, 1)), localIso(new Date(y, m, 0))];
+        }
+        // "month" = this month
+        return [localIso(new Date(y, m, 1)), localIso(new Date(y, m + 1, 0))];
+      }
+
+      // first / last day of the month chosen in the Report Month picker
+      function selectedMonthRange() {
+        const v = payEl("reportMonth").value;
+        if (!/^\d{4}-\d{2}$/.test(v)) return presetRange("month");
+        const [y, mo] = v.split("-").map(Number);
+        return [localIso(new Date(y, mo - 1, 1)), localIso(new Date(y, mo, 0))];
+      }
+
+      function setPayRange(from, to) {
+        payEl("payFrom").value = from;
+        payEl("payTo").value = to;
+        // highlight the preset that matches, if any
+        document.querySelectorAll("#payPresets .pill").forEach((b) => {
+          const [f, t] = presetRange(b.dataset.range);
+          b.classList.toggle("active", f === from && t === to);
+        });
+      }
+
+      function payText(v) {
+        return escapeHtml(String(v === undefined || v === null ? "" : v));
+      }
+
+      async function loadPayments() {
+        const from = payEl("payFrom").value;
+        const to = payEl("payTo").value;
+        const box = payEl("payTable");
+
+        if (!from || !to) {
+          box.innerHTML = `<div class="pay-error">Please choose both a From and a To date.</div>`;
+          return;
+        }
+        if (from > to) {
+          box.innerHTML = `<div class="pay-error">The From date must be on or before the To date.</div>`;
+          return;
+        }
+
+        box.innerHTML = `<div class="pay-empty"><i class="fas fa-spinner fa-pulse"></i> Loading payments…</div>`;
+        payEl("paySummary").innerHTML = "";
+        payEl("payFooter").textContent = "";
+        payEl("payViewRow").hidden = true;
+
+        const qs = new URLSearchParams({ from, to });
+        const methodId = payEl("payMethod").value;
+        if (methodId) qs.set("methodId", methodId);
+
+        try {
+          const response = await fetch(
+            `/api/monthly-report/collected-payments?${qs.toString()}`,
+          );
+          const result = await response.json();
+          if (!result.success) {
+            throw new Error(result.error || "Failed to load payments");
+          }
+          payData = result.data;
+
+          // fill the payment-method dropdown once, keep the current choice afterwards
+          const sel = payEl("payMethod");
+          if (sel.options.length === 1 && payData.methods) {
+            payData.methods.forEach((m) => {
+              const o = document.createElement("option");
+              o.value = m.id;
+              o.textContent = m.name;
+              sel.appendChild(o);
+            });
+            sel.value = methodId;
+          }
+          renderPayments();
+        } catch (e) {
+          console.error(e);
+          payData = null;
+          box.innerHTML = `<div class="pay-error"><i class="fas fa-exclamation-triangle"></i> ${payText(e.message)}</div>`;
+        }
+      }
+
+      // one row per invoice: what was paid in the chosen range + the invoice balance
+      function groupByInvoice(payments) {
+        const map = new Map();
+        payments.forEach((p) => {
+          let g = map.get(p.invoice_id);
+          if (!g) {
+            g = {
+              invoice_id: p.invoice_id,
+              customer_name: p.customer_name,
+              customer_mobile: p.customer_mobile,
+              branch_name: p.branch_name,
+              invoice_total: p.invoice_total,
+              invoice_paid_total: p.invoice_paid_total,
+              paid_in_range: 0,
+              count: 0,
+              methods: new Set(),
+              last: "",
+            };
+            map.set(p.invoice_id, g);
+          }
+          g.paid_in_range += p.amount;
+          g.count += 1;
+          g.methods.add(p.payment_method);
+          const stamp = `${p.date} ${p.time}`;
+          if (stamp > g.last) g.last = stamp;
+        });
+        return Array.from(map.values()).sort((a, b) =>
+          a.last < b.last ? 1 : -1,
+        );
+      }
+
+      function renderPayments() {
+        if (!payData) return;
+        const { summary, byMethod, payments } = payData;
+        const box = payEl("payTable");
+
+        // summary chips
+        payEl("paySummary").innerHTML =
+          `<div class="pay-chip main"><div class="k">Total collected</div><div class="v">${formatMoney(summary.totalCollected)}</div></div>` +
+          `<div class="pay-chip"><div class="k">Payments</div><div class="v">${formatNumber(summary.paymentCount)}</div></div>` +
+          `<div class="pay-chip"><div class="k">Invoices</div><div class="v">${formatNumber(summary.invoiceCount)}</div></div>` +
+          byMethod
+            .map(
+              (m) =>
+                `<div class="pay-chip"><div class="k">${payText(m.method)} (${formatNumber(m.count)})</div><div class="v">${formatMoney(m.total)}</div></div>`,
+            )
+            .join("");
+
+        if (!payments.length) {
+          payEl("payViewRow").hidden = true;
+          box.innerHTML = `<div class="pay-empty">No payments were collected between ${payText(payData.from)} and ${payText(payData.to)}.</div>`;
+          payEl("payFooter").textContent = "";
+          return;
+        }
+        payEl("payViewRow").hidden = false;
+        document.querySelectorAll("#payViewRow [data-view]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.view === payView);
+        });
+
+        if (payView === "invoices") {
+          const groups = groupByInvoice(payments);
+          box.innerHTML = `<table class="data-table">
+            <thead><tr><th>Invoice</th><th>Customer</th><th>Branch</th><th>Methods</th><th>Payments</th><th>Paid in this range</th><th>Invoice total</th><th>Balance</th><th>Last payment</th></tr></thead>
+            <tbody>${groups
+              .map((g) => {
+                const balance =
+                  Math.round((g.invoice_total - g.invoice_paid_total) * 100) /
+                  100;
+                return `<tr>
+                  <td><strong>${payText(g.invoice_id)}</strong></td>
+                  <td>${payText(g.customer_name)}<span class="cell-sub">${payText(g.customer_mobile)}</span></td>
+                  <td>${payText(g.branch_name)}</td>
+                  <td class="method-col">${payText(Array.from(g.methods).join(", "))}</td>
+                  <td>${formatNumber(g.count)}</td>
+                  <td class="amount-positive">${formatMoney(g.paid_in_range)}</td>
+                  <td>${formatMoney(g.invoice_total)}</td>
+                  <td class="${balance > 0 ? "amount-negative" : "amount-positive"}">${balance > 0 ? formatMoney(balance) : "Paid"}</td>
+                  <td>${payText(g.last)}</td>
+                </tr>`;
+              })
+              .join("")}</tbody></table>`;
+          payEl("payFooter").innerHTML =
+            `<strong>${formatNumber(groups.length)} invoices</strong> · Total collected ${formatMoney(summary.totalCollected)} · Balance is the amount still unpaid on the invoice today`;
+        } else {
+          box.innerHTML = `<table class="data-table">
+            <thead><tr><th>Date</th><th>Time</th><th>Invoice</th><th>Customer</th><th>Branch</th><th>Method</th><th>Amount</th></tr></thead>
+            <tbody>${payments
+              .map(
+                (p) => `<tr>
+                  <td>${payText(p.date)}</td>
+                  <td>${payText(p.time)}</td>
+                  <td><strong>${payText(p.invoice_id)}</strong></td>
+                  <td>${payText(p.customer_name)}<span class="cell-sub">${payText(p.customer_mobile)}</span></td>
+                  <td>${payText(p.branch_name)}</td>
+                  <td class="method-col">${payText(p.payment_method)}${p.payment_info ? `<span class="cell-sub">${payText(p.payment_info)}</span>` : ""}</td>
+                  <td class="amount-positive">${formatMoney(p.amount)}</td>
+                </tr>`,
+              )
+              .join("")}</tbody></table>`;
+          payEl("payFooter").innerHTML =
+            `<strong>${formatNumber(payments.length)} payments</strong> · Total collected ${formatMoney(summary.totalCollected)}`;
+        }
+      }
+
+      function exportPaymentsCsv() {
+        if (!payData || !payData.payments.length) return;
+        const q = (v) =>
+          `"${String(v === undefined || v === null ? "" : v).replace(/"/g, '""')}"`;
+        let rows;
+        if (payView === "invoices") {
+          rows = [
+            [
+              "Invoice",
+              "Customer",
+              "Mobile",
+              "Branch",
+              "Methods",
+              "Payments",
+              "Paid in range",
+              "Invoice total",
+              "Balance",
+              "Last payment",
+            ],
+          ];
+          groupByInvoice(payData.payments).forEach((g) =>
+            rows.push([
+              g.invoice_id,
+              g.customer_name,
+              g.customer_mobile,
+              g.branch_name,
+              Array.from(g.methods).join(" / "),
+              g.count,
+              g.paid_in_range.toFixed(2),
+              g.invoice_total.toFixed(2),
+              (g.invoice_total - g.invoice_paid_total).toFixed(2),
+              g.last,
+            ]),
+          );
+        } else {
+          rows = [
+            [
+              "Date",
+              "Time",
+              "Invoice",
+              "Customer",
+              "Mobile",
+              "Branch",
+              "Method",
+              "Reference",
+              "Amount",
+            ],
+          ];
+          payData.payments.forEach((p) =>
+            rows.push([
+              p.date,
+              p.time,
+              p.invoice_id,
+              p.customer_name,
+              p.customer_mobile,
+              p.branch_name,
+              p.payment_method,
+              p.payment_info,
+              p.amount.toFixed(2),
+            ]),
+          );
+        }
+        const csv = "\uFEFF" + rows.map((r) => r.map(q).join(",")).join("\r\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `collected-payments-${payView}_${payData.from}_${payData.to}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(a.href);
+      }
+
+      payEl("paymentsBtn").addEventListener("click", () => {
+        const panel = payEl("paymentsPanel");
+        if (!panel.hidden) {
+          panel.hidden = true;
+          return;
+        }
+        panel.hidden = false;
+        if (!payEl("payFrom").value) {
+          // first time: start with the month shown in the report
+          const [f, t] = selectedMonthRange();
+          setPayRange(f, t);
+          loadPayments();
+        }
+        panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      payEl("payClose").addEventListener("click", () => {
+        payEl("paymentsPanel").hidden = true;
+      });
+      payEl("payApply").addEventListener("click", () => {
+        setPayRange(payEl("payFrom").value, payEl("payTo").value);
+        loadPayments();
+      });
+      payEl("payPresets").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-range]");
+        if (!b) return;
+        const [f, t] = presetRange(b.dataset.range);
+        setPayRange(f, t);
+        loadPayments();
+      });
+      payEl("payMethod").addEventListener("change", loadPayments);
+      payEl("payViewRow").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-view]");
+        if (!b) return;
+        payView = b.dataset.view;
+        renderPayments();
+      });
+      payEl("payExport").addEventListener("click", exportPaymentsCsv);
 
       // event listener
       document.getElementById("generateBtn").addEventListener("click", () => {
@@ -685,8 +1411,7 @@
       var year = today_date.getFullYear();
       var month = String(today_date.getMonth() + 1).padStart(2, "0");
       document.getElementById("reportMonth").value = `${year}-${month}`;
-      const initialMonth =
-        document.getElementById("reportMonth").value;
+      const initialMonth = document.getElementById("reportMonth").value;
       loadMonthlyReport(initialMonth);
     </script>
   </body>
