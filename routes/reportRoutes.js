@@ -23,6 +23,12 @@ router.get("/monthly-report/cash-sections", reportController.getCashSections);
 router.get("/monthly-report/expenses", reportController.getExpensesReport);
 router.get("/monthly-report/wallet", reportController.getWalletReport);
 router.get("/monthly-report/petty-cash", reportController.getPettyCashReport);
-router.get("/monthly-report/collected-payments", reportController.getCollectedPayments);
+router.get(
+  "/monthly-report/collected-payments",
+  reportController.getCollectedPayments,
+);
+
+router.get("/monthly-report/simple-month", reportController.getSimpleMonth);
+router.get("/monthly-report/simple-day", reportController.getSimpleDay);
 
 module.exports = router;

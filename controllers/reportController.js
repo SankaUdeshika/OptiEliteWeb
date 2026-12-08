@@ -37,6 +37,214 @@ function getDbConnection(req, res) {
   }
 }
 
+/* ======================================================================
+ * SHARED REPORT HELPERS
+ * ==================================================================== */
+
+// Promise wrapper so every report query reads the same way
+function q(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.query(sql, params, (err, results) =>
+      err ? reject(err) : resolve(results),
+    );
+  });
+}
+
+const num = (v) => parseFloat(v) || 0;
+const money = (v) => Math.round((num(v) + Number.EPSILON) * 100) / 100;
+
+// invoice.subtotal is VARCHAR and may hold "76,600.00": strip commas BEFORE casting,
+// otherwise MySQL cuts the number at the comma (76,600.00 -> 76).
+const NET =
+  "CAST(REPLACE(COALESCE(i.subtotal, '0'), ',', '') AS DECIMAL(15,2))";
+
+/**
+ * Sales vs collection per day, with one column per payment method.
+ * Used by BOTH /daily-trend and /complete so the two can never disagree.
+ * A day that has payments but no new invoices is still included (the old
+ * "complete" query started from invoices and silently dropped those days,
+ * so its daily collections did not add up to the monthly total).
+ */
+async function buildDailyTrend(db, startDate, endDate) {
+  const [paymentMethods, dailySales, dailyCollection, dailyByMethod] =
+    await Promise.all([
+      q(
+        db,
+        `SELECT Payment_id, payment_name FROM payment_method ORDER BY Payment_id`,
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(DATE(i.date), '%Y-%m-%d') AS transaction_date,
+        COALESCE(ROUND(SUM(${NET}), 2), 0) AS sales_amount,
+        COUNT(*) AS invoice_count
+   FROM invoice i
+  WHERE DATE(i.date) BETWEEN ? AND ?
+  GROUP BY DATE_FORMAT(DATE(i.date), '%Y-%m-%d')`,
+        [startDate, endDate],
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(aph.date, '%Y-%m-%d') AS transaction_date,
+              COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS total_amount,
+              COUNT(*) AS payment_count
+         FROM advance_payment_history aph
+        WHERE aph.date BETWEEN ? AND ?
+        GROUP BY DATE_FORMAT(aph.date, '%Y-%m-%d')`,
+        [startDate, endDate],
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(aph.date, '%Y-%m-%d') AS transaction_date,
+              aph.payment_method AS payment_method_id,
+              COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS amount
+         FROM advance_payment_history aph
+        WHERE aph.date BETWEEN ? AND ?
+        GROUP BY DATE_FORMAT(aph.date, '%Y-%m-%d'), aph.payment_method`,
+        [startDate, endDate],
+      ),
+    ]);
+
+  const dateMap = new Map();
+  const emptyBreakdown = () => {
+    const o = {};
+    paymentMethods.forEach((pm) => (o[pm.payment_name] = 0));
+    return o;
+  };
+  const ensureRow = (d) => {
+    if (!dateMap.has(d)) {
+      dateMap.set(d, {
+        transaction_date: d,
+        sales_amount: 0,
+        invoice_count: 0,
+        collected_amount: 0,
+        payment_count: 0,
+        payment_breakdown: emptyBreakdown(),
+      });
+    }
+    return dateMap.get(d);
+  };
+
+  dailySales.forEach((s) => {
+    const row = ensureRow(s.transaction_date);
+    row.sales_amount = num(s.sales_amount);
+    row.invoice_count = s.invoice_count;
+  });
+  dailyCollection.forEach((c) => {
+    const row = ensureRow(c.transaction_date);
+    row.collected_amount = num(c.total_amount);
+    row.payment_count = c.payment_count;
+  });
+  dailyByMethod.forEach((r) => {
+    const row = ensureRow(r.transaction_date);
+    const m = paymentMethods.find(
+      (pm) => pm.Payment_id === r.payment_method_id,
+    );
+    const name = m ? m.payment_name : `Method #${r.payment_method_id}`;
+    row.payment_breakdown[name] = money(
+      (row.payment_breakdown[name] || 0) + num(r.amount),
+    );
+  });
+
+  const data = Array.from(dateMap.values()).sort((a, b) =>
+    a.transaction_date < b.transaction_date ? -1 : 1,
+  );
+  return { paymentMethods: paymentMethods.map((p) => p.payment_name), data };
+}
+
+/**
+ * Branch table. Sales (by invoice date + invoice_location) and collections
+ * (by payment date + payment location) are separate subqueries joined on the
+ * branch. An "Unassigned" row is added when some invoices have no/unknown
+ * branch, so the branch rows always add up to the monthly totals.
+ */
+async function buildBranchBreakdown(db, startDate, endDate) {
+  const rows = await q(
+    db,
+    `SELECT l.id AS location_id, l.location_name, l.branch_name,
+            COALESCE(s.total_orders, 0)      AS total_orders,
+            COALESCE(s.total_sales, 0)       AS total_sales,
+            COALESCE(c.total_collection, 0)  AS total_collection,
+            COALESCE(s.unique_customers, 0)  AS unique_customers
+       FROM location l
+       LEFT JOIN (
+            SELECT i.invoice_location,
+                   COUNT(DISTINCT i.invoice_id)      AS total_orders,
+                   ROUND(SUM(${NET}), 2)              AS total_sales,
+                   COUNT(DISTINCT i.customer_mobile) AS unique_customers
+              FROM invoice i
+             WHERE DATE(i.date) BETWEEN ? AND ?
+             GROUP BY i.invoice_location
+       ) s ON s.invoice_location = l.id
+       LEFT JOIN (
+            SELECT aph.location_id, ROUND(SUM(aph.paid_amount), 2) AS total_collection
+              FROM advance_payment_history aph
+             WHERE aph.date BETWEEN ? AND ?
+             GROUP BY aph.location_id
+       ) c ON c.location_id = l.id
+      ORDER BY total_sales DESC`,
+    [startDate, endDate, startDate, endDate],
+  );
+
+  const orphan = await q(
+    db,
+    `SELECT COUNT(DISTINCT i.invoice_id) AS total_orders,
+            COALESCE(ROUND(SUM(${NET}), 2), 0) AS total_sales,
+            COUNT(DISTINCT i.customer_mobile) AS unique_customers
+       FROM invoice i
+      WHERE DATE(i.date) BETWEEN ? AND ?
+        AND (i.invoice_location IS NULL
+             OR i.invoice_location NOT IN (SELECT id FROM location))`,
+    [startDate, endDate],
+  );
+  if (orphan[0] && orphan[0].total_orders > 0) {
+    rows.push({
+      location_id: null,
+      location_name: "Unassigned",
+      branch_name: "Unassigned (no branch on invoice)",
+      total_orders: orphan[0].total_orders,
+      total_sales: num(orphan[0].total_sales),
+      total_collection: 0,
+      unique_customers: orphan[0].unique_customers,
+    });
+  }
+  return rows.map((r) => ({
+    ...r,
+    total_sales: num(r.total_sales),
+    total_collection: num(r.total_collection),
+  }));
+}
+
+/**
+ * What is STILL UNPAID on the invoices raised in this month, and what has been
+ * paid on them so far (any date). This is the true "pending" figure.
+ * (Sales minus this month's collections is NOT pending: this month's collections
+ *  also include instalments for older invoices.)
+ */
+async function buildOutstanding(db, startDate, endDate, locationId) {
+  const r = await q(
+    db,
+    `SELECT COALESCE(ROUND(SUM(GREATEST(t.net - t.paid, 0)), 2), 0) AS outstanding,
+            COALESCE(ROUND(SUM(LEAST(t.paid, t.net)), 2), 0)       AS paid_on_month_invoices
+       FROM (
+            SELECT ${NET} AS net,
+                   COALESCE((SELECT SUM(a.paid_amount)
+                               FROM advance_payment_history a
+                              WHERE a.invoice_invoice_id = i.invoice_id), 0) AS paid
+              FROM invoice i
+             WHERE DATE(i.date) BETWEEN ? AND ?${locationId ? " AND i.invoice_location = ?" : ""}
+       ) t`,
+    locationId ? [startDate, endDate, locationId] : [startDate, endDate],
+  );
+  return {
+    outstanding: num(r[0] && r[0].outstanding),
+    paidOnMonthInvoices: num(r[0] && r[0].paid_on_month_invoices),
+  };
+}
+
+// CSV cell: always quote, double any quotes (names/branches can contain commas)
+const csvCell = (v) =>
+  `"${String(v === null || v === undefined ? "" : v).replace(/"/g, '""')}"`;
+
 /**
  * Get monthly report summary
  * @param {Object} req - Express request object
@@ -62,10 +270,14 @@ exports.getMonthlySummary = async (req, res) => {
       });
     }
 
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
+    const range = getMonthRange(yearMonth);
+    if (!range) {
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
+      });
+    }
+    const { startDate, endDate } = range;
 
     // 1) Total Sales (subtotal is the real invoice total; total_price is unused/0 in this schema)
     // NOTE: subtotal is stored as VARCHAR. If it ever contains a thousands-separator
@@ -74,7 +286,7 @@ exports.getMonthlySummary = async (req, res) => {
     // undercounts totals. REPLACE strips any commas before the cast so this can't happen.
     const salesResult = await new Promise((resolve, reject) => {
       db.query(
-        `SELECT COALESCE(SUM(CAST(REPLACE(subtotal, ',', '') AS DECIMAL(10,2))), 0) as totalSales 
+        `SELECT COALESCE(ROUND(SUM(CAST(REPLACE(subtotal, ',', '') AS DECIMAL(15,2))), 2), 0) as totalSales 
                 FROM invoice 
                 WHERE DATE(date) BETWEEN ? AND ?`,
         [startDate, endDate],
@@ -106,7 +318,7 @@ exports.getMonthlySummary = async (req, res) => {
     // 3) Total Cash Collection (advance_payment_history.date is a native DATE column)
     const collectionResult = await new Promise((resolve, reject) => {
       db.query(
-        `SELECT COALESCE(SUM(paid_amount), 0) as totalCollected
+        `SELECT COALESCE(ROUND(SUM(paid_amount), 2), 0) as totalCollected
                 FROM advance_payment_history
                 WHERE date BETWEEN ? AND ?`,
         [startDate, endDate],
@@ -120,12 +332,22 @@ exports.getMonthlySummary = async (req, res) => {
     const totalCashCollected =
       parseFloat(collectionResult[0]?.totalCollected) || 0;
 
+    // True pending = still unpaid on the invoices raised this month
+    const { outstanding, paidOnMonthInvoices } = await buildOutstanding(
+      db,
+      startDate,
+      endDate,
+    );
+
     res.json({
       success: true,
-      totalSales,
+      totalSales: money(totalSales),
       totalOrdersCount,
-      totalCashCollected,
-      differenceVsSales: totalCashCollected - totalSales,
+      totalCashCollected: money(totalCashCollected),
+      differenceVsSales: money(totalCashCollected - totalSales),
+      // new, unambiguous figures
+      outstandingOnMonthInvoices: outstanding,
+      paidOnMonthInvoices,
     });
   } catch (error) {
     console.error("Error in getMonthlySummary:", error);
@@ -163,16 +385,20 @@ exports.getPaymentBreakdown = async (req, res) => {
       });
     }
 
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
+    const range = getMonthRange(yearMonth);
+    if (!range) {
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
+      });
+    }
+    const { startDate, endDate } = range;
 
     const results = await new Promise((resolve, reject) => {
       db.query(
         `SELECT 
                     pm.payment_name AS payment_method_name,
-                    COALESCE(SUM(aph.paid_amount), 0) AS total_amount,
+                    COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS total_amount,
                     COUNT(DISTINCT aph.idadvance_payment_history) AS transaction_count,
                     COUNT(DISTINCT aph.invoice_invoice_id) AS invoice_count
                 FROM advance_payment_history aph
@@ -205,184 +431,29 @@ exports.getPaymentBreakdown = async (req, res) => {
 
 /**
  * Get daily trend (sales vs collection), broken down by EVERY payment method.
- *
- * The payment-method columns are driven off the `payment_method` table itself
- * (not hardcoded IDs), so any method that exists there - Cash, Card, Bank Deposit,
- * Online Bank Transfer, MintPay, KOKO, or anything added later - automatically
- * shows up as its own column with zero special-casing.
- *
- * @param {Object} req - Express request object
- * @param {Object} res - Express response object
+ * Columns are driven by the payment_method table, so new methods appear automatically.
  */
 exports.getDailyTrend = async (req, res) => {
   const db = getDbConnection(req, res);
-
   if (!db) {
-    return res.status(401).json({
-      success: false,
-      error: "Session expired. Please login again.",
-    });
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
   }
-
   try {
-    const { yearMonth } = req.query;
-
-    if (!yearMonth) {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
       return res.status(400).json({
         success: false,
-        error: "yearMonth parameter is required",
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
       });
     }
-
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
-
-    // 0) Every payment method currently defined - this drives the column list,
-    // so nothing is ever silently left out.
-    const paymentMethods = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT Payment_id, payment_name FROM payment_method ORDER BY Payment_id`,
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results);
-        },
-      );
-    });
-
-    // 1) Daily sales from invoice table
-    // subtotal is VARCHAR - strip any thousands-separator commas before casting,
-    // otherwise CAST(... AS DECIMAL) silently truncates at the comma (see note above).
-    const dailySales = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT 
-                    DATE(date) as transaction_date,
-                    COALESCE(SUM(CAST(REPLACE(subtotal, ',', '') AS DECIMAL(10,2))), 0) as sales_amount,
-                    COUNT(*) as invoice_count
-                FROM invoice
-                WHERE DATE(date) BETWEEN ? AND ?
-                GROUP BY DATE(date)
-                ORDER BY transaction_date`,
-        [startDate, endDate],
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results);
-        },
-      );
-    });
-
-    // 2) Daily collection totals (native DATE column, own date/location independent of invoice)
-    const dailyCollection = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT 
-        aph.date as transaction_date,
-        COALESCE(SUM(aph.paid_amount), 0) as total_amount,
-        COUNT(*) as payment_count
-    FROM advance_payment_history aph
-    WHERE aph.date BETWEEN ? AND ?
-    GROUP BY aph.date
-    ORDER BY aph.date`,
-        [startDate, endDate],
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results);
-        },
-      );
-    });
-
-    // 3) Daily collection split by EVERY payment method (not hardcoded to a fixed set of IDs)
-    const dailyCollectionByMethod = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT 
-        aph.date as transaction_date,
-        aph.payment_method as payment_method_id,
-        COALESCE(SUM(aph.paid_amount), 0) as amount
-    FROM advance_payment_history aph
-    WHERE aph.date BETWEEN ? AND ?
-    GROUP BY aph.date, aph.payment_method
-    ORDER BY aph.date`,
-        [startDate, endDate],
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results);
-        },
-      );
-    });
-
-    // ---- Merge everything into one row per date ----
-    const dateMap = new Map();
-
-    const emptyPaymentBreakdown = () => {
-      const obj = {};
-      paymentMethods.forEach((pm) => {
-        obj[pm.payment_name] = 0;
-      });
-      return obj;
-    };
-
-    // Format using LOCAL date parts. toISOString() converts to UTC first, which
-    // shifts the date back by one day when the server runs ahead of UTC (e.g. Sri Lanka, UTC+5:30).
-    const toDateStr = (d) => {
-      if (!(d instanceof Date)) return d;
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    };
-
-    const ensureRow = (dateStr) => {
-      if (!dateMap.has(dateStr)) {
-        dateMap.set(dateStr, {
-          transaction_date: dateStr,
-          sales_amount: 0,
-          invoice_count: 0,
-          collected_amount: 0,
-          payment_count: 0,
-          payment_breakdown: emptyPaymentBreakdown(),
-        });
-      }
-      return dateMap.get(dateStr);
-    };
-
-    dailySales.forEach((sale) => {
-      const dateStr = toDateStr(sale.transaction_date);
-      const row = ensureRow(dateStr);
-      row.sales_amount = parseFloat(sale.sales_amount) || 0;
-      row.invoice_count = sale.invoice_count;
-    });
-
-    dailyCollection.forEach((collection) => {
-      const dateStr = toDateStr(collection.transaction_date);
-      const row = ensureRow(dateStr);
-      row.collected_amount = parseFloat(collection.total_amount) || 0;
-      row.payment_count = collection.payment_count;
-    });
-
-    dailyCollectionByMethod.forEach((r) => {
-      const dateStr = toDateStr(r.transaction_date);
-      const row = ensureRow(dateStr);
-      const method = paymentMethods.find(
-        (pm) => pm.Payment_id === r.payment_method_id,
-      );
-      const methodName = method
-        ? method.payment_name
-        : `Method #${r.payment_method_id}`;
-      row.payment_breakdown[methodName] =
-        (row.payment_breakdown[methodName] || 0) + (parseFloat(r.amount) || 0);
-    });
-
-    const result = Array.from(dateMap.values()).sort(
-      (a, b) => new Date(a.transaction_date) - new Date(b.transaction_date),
+    const { paymentMethods, data } = await buildDailyTrend(
+      db,
+      range.startDate,
+      range.endDate,
     );
-
-    res.json({
-      success: true,
-      // full ordered list of payment method names - the frontend uses this
-      // to build one column per method, in this order
-      paymentMethods: paymentMethods.map((pm) => pm.payment_name),
-      data: result,
-    });
+    res.json({ success: true, paymentMethods, data });
   } catch (error) {
     console.error("Error in getDailyTrend:", error);
     res.status(500).json({
@@ -395,84 +466,25 @@ exports.getDailyTrend = async (req, res) => {
 };
 
 /**
- * Get branch-wise breakdown for monthly report
- *
- * IMPORTANT: sales and collections are computed in independent subqueries and joined
- * on location id — NOT by chaining advance_payment_history through invoice. That old
- * approach dropped payments made in a different month than the invoice, and mis-attributed
- * payments collected at a different branch than the invoice's branch, since
- * advance_payment_history has its own location_id and date independent of the invoice.
- *
- * @param {Object} req - Express request object
- * @param {Object} res - Express response object
+ * Get branch-wise breakdown for monthly report (see buildBranchBreakdown).
  */
 exports.getBranchBreakdown = async (req, res) => {
   const db = getDbConnection(req, res);
-
   if (!db) {
-    return res.status(401).json({
-      success: false,
-      error: "Session expired. Please login again.",
-    });
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
   }
-
   try {
-    const { yearMonth } = req.query;
-
-    if (!yearMonth) {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range) {
       return res.status(400).json({
         success: false,
-        error: "yearMonth parameter is required",
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
       });
     }
-
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
-
-    const results = await new Promise((resolve, reject) => {
-      db.query(
-        `SELECT
-                    l.id as location_id,
-                    l.location_name,
-                    l.branch_name,
-                    COALESCE(s.total_orders, 0) as total_orders,
-                    COALESCE(s.total_sales, 0) as total_sales,
-                    COALESCE(c.total_collection, 0) as total_collection,
-                    COALESCE(s.unique_customers, 0) as unique_customers
-                FROM location l
-                LEFT JOIN (
-                    SELECT
-                        i.invoice_location,
-                        COUNT(DISTINCT i.invoice_id) as total_orders,
-                        SUM(CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2))) as total_sales,
-                        COUNT(DISTINCT i.customer_mobile) as unique_customers
-                    FROM invoice i
-                    WHERE DATE(i.date) BETWEEN ? AND ?
-                    GROUP BY i.invoice_location
-                ) s ON s.invoice_location = l.id
-                LEFT JOIN (
-                    SELECT
-                        aph.location_id,
-                        SUM(aph.paid_amount) as total_collection
-                    FROM advance_payment_history aph
-                    WHERE aph.date BETWEEN ? AND ?
-                    GROUP BY aph.location_id
-                ) c ON c.location_id = l.id
-                ORDER BY total_sales DESC`,
-        [startDate, endDate, startDate, endDate],
-        (err, results) => {
-          if (err) reject(err);
-          else resolve(results);
-        },
-      );
-    });
-
-    res.json({
-      success: true,
-      data: results,
-    });
+    const data = await buildBranchBreakdown(db, range.startDate, range.endDate);
+    res.json({ success: true, data });
   } catch (error) {
     console.error("Error in getBranchBreakdown:", error);
     res.status(500).json({
@@ -509,10 +521,14 @@ exports.getCompleteMonthlyReport = async (req, res) => {
       });
     }
 
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
+    const range = getMonthRange(yearMonth);
+    if (!range) {
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
+      });
+    }
+    const { startDate, endDate } = range;
 
     // Execute all queries in parallel
     const [
@@ -523,11 +539,12 @@ exports.getCompleteMonthlyReport = async (req, res) => {
       branchBreakdown,
       dailyTrend,
       pendingInvoices,
+      outstandingInfo,
     ] = await Promise.all([
       // Total Sales
       new Promise((resolve, reject) => {
         db.query(
-          `SELECT COALESCE(SUM(CAST(REPLACE(subtotal, ',', '') AS DECIMAL(10,2))), 0) as totalSales 
+          `SELECT COALESCE(ROUND(SUM(CAST(REPLACE(subtotal, ',', '') AS DECIMAL(15,2))), 2), 0) as totalSales 
                     FROM invoice 
                     WHERE DATE(date) BETWEEN ? AND ?`,
           [startDate, endDate],
@@ -555,7 +572,7 @@ exports.getCompleteMonthlyReport = async (req, res) => {
       // Total Collection
       new Promise((resolve, reject) => {
         db.query(
-          `SELECT COALESCE(SUM(paid_amount), 0) as totalCollected
+          `SELECT COALESCE(ROUND(SUM(paid_amount), 2), 0) as totalCollected
                     FROM advance_payment_history
                     WHERE date BETWEEN ? AND ?`,
           [startDate, endDate],
@@ -571,7 +588,7 @@ exports.getCompleteMonthlyReport = async (req, res) => {
         db.query(
           `SELECT 
                         pm.payment_name AS payment_method_name,
-                        COALESCE(SUM(aph.paid_amount), 0) AS total_amount,
+                        COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS total_amount,
                         COUNT(DISTINCT aph.invoice_invoice_id) AS invoice_count
                     FROM advance_payment_history aph
                     INNER JOIN payment_method pm ON aph.payment_method = pm.Payment_id
@@ -586,75 +603,20 @@ exports.getCompleteMonthlyReport = async (req, res) => {
         );
       }),
 
-      // Branch Breakdown (sales and collection computed independently, joined on location id —
-      // see note in getBranchBreakdown above for why this replaced the old invoice-chained join)
-      new Promise((resolve, reject) => {
-        db.query(
-          `SELECT
-                        l.location_name,
-                        l.branch_name,
-                        COALESCE(s.total_orders, 0) as total_orders,
-                        COALESCE(s.total_sales, 0) as total_sales,
-                        COALESCE(c.total_collection, 0) as total_collection
-                    FROM location l
-                    LEFT JOIN (
-                        SELECT
-                            i.invoice_location,
-                            COUNT(DISTINCT i.invoice_id) as total_orders,
-                            SUM(CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2))) as total_sales
-                        FROM invoice i
-                        WHERE DATE(i.date) BETWEEN ? AND ?
-                        GROUP BY i.invoice_location
-                    ) s ON s.invoice_location = l.id
-                    LEFT JOIN (
-                        SELECT
-                            aph.location_id,
-                            SUM(aph.paid_amount) as total_collection
-                        FROM advance_payment_history aph
-                        WHERE aph.date BETWEEN ? AND ?
-                        GROUP BY aph.location_id
-                    ) c ON c.location_id = l.id
-                    ORDER BY total_sales DESC`,
-          [startDate, endDate, startDate, endDate],
-          (err, results) => {
-            if (err) reject(err);
-            else resolve(results);
-          },
-        );
-      }),
+      // Branch Breakdown (shared helper - includes an "Unassigned" row so branches add up)
+      buildBranchBreakdown(db, startDate, endDate),
 
-      // Daily Trend
-      new Promise((resolve, reject) => {
-        db.query(
-          `SELECT 
-                        DATE(i.date) as transaction_date,
-                        COALESCE(SUM(CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2))), 0) as sales_amount,
-                        COUNT(DISTINCT i.invoice_id) as invoice_count,
-                        (
-                            SELECT COALESCE(SUM(paid_amount), 0)
-                            FROM advance_payment_history aph2
-                            WHERE aph2.date = DATE(i.date)
-                        ) as collected_amount
-                    FROM invoice i
-                    WHERE DATE(i.date) BETWEEN ? AND ?
-                    GROUP BY DATE(i.date)
-                    ORDER BY transaction_date`,
-          [startDate, endDate],
-          (err, results) => {
-            if (err) reject(err);
-            else resolve(results);
-          },
-        );
-      }),
+      // Daily Trend (shared helper - same numbers as /daily-trend)
+      buildDailyTrend(db, startDate, endDate).then((r) => r.data),
 
       // Pending Invoices
       new Promise((resolve, reject) => {
         db.query(
           `SELECT 
                         i.invoice_id,
-                        CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2)) as total_price,
-                        COALESCE(SUM(aph.paid_amount), 0) as paid_amount,
-                        (CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2)) - COALESCE(SUM(aph.paid_amount), 0)) as pending_amount,
+                        CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(15,2)) as total_price,
+                        COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) as paid_amount,
+                        (CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(15,2)) - COALESCE(ROUND(SUM(aph.paid_amount), 2), 0)) as pending_amount,
                         c.name as customer_name,
                         c.mobile
                     FROM invoice i
@@ -673,6 +635,9 @@ exports.getCompleteMonthlyReport = async (req, res) => {
           },
         );
       }),
+
+      // What is still unpaid on this month's invoices
+      buildOutstanding(db, startDate, endDate),
     ]);
 
     const totalSales = parseFloat(salesResult[0]?.totalSales) || 0;
@@ -691,7 +656,8 @@ exports.getCompleteMonthlyReport = async (req, res) => {
             totalOrdersCount > 0 ? totalSales / totalOrdersCount : 0,
           collectionRate:
             totalSales > 0 ? (totalCashCollected / totalSales) * 100 : 0,
-          pendingAmount: totalSales - totalCashCollected,
+          pendingAmount: outstandingInfo.outstanding,
+          paidOnMonthInvoices: outstandingInfo.paidOnMonthInvoices,
           variance: totalCashCollected - totalSales,
           variancePercentage:
             totalSales > 0
@@ -740,10 +706,14 @@ exports.exportMonthlyReport = async (req, res) => {
       });
     }
 
-    const [year, month] = yearMonth.split("-");
-    const startDate = `${year}-${month}-01`;
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDate = `${year}-${month}-${lastDay}`;
+    const range = getMonthRange(yearMonth);
+    if (!range) {
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth must look like YYYY-MM (e.g. 2026-05)",
+      });
+    }
+    const { startDate, endDate } = range;
 
     const invoices = await new Promise((resolve, reject) => {
       db.query(
@@ -752,9 +722,9 @@ exports.exportMonthlyReport = async (req, res) => {
                     i.date as invoice_date,
                     c.name as customer_name,
                     c.mobile,
-                    CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2)) as total_price,
-                    COALESCE(SUM(aph.paid_amount), 0) as paid_amount,
-                    (CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(10,2)) - COALESCE(SUM(aph.paid_amount), 0)) as pending_amount,
+                    CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(15,2)) as total_price,
+                    COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) as paid_amount,
+                    (CAST(REPLACE(i.subtotal, ',', '') AS DECIMAL(15,2)) - COALESCE(ROUND(SUM(aph.paid_amount), 2), 0)) as pending_amount,
                     i.payment_status_id,
                     ps.status_name as payment_status,
                     l.branch_name,
@@ -796,23 +766,27 @@ exports.exportMonthlyReport = async (req, res) => {
         "Payment Status",
         "Branch",
       ];
-      const csvRows = [headers];
+      const csvRows = [headers.map(csvCell)];
 
       invoices.forEach((inv) => {
-        csvRows.push([
-          inv.invoice_id,
-          inv.invoice_date,
-          `"${(inv.customer_name || "N/A").replace(/"/g, '""')}"`,
-          inv.mobile || "N/A",
-          inv.total_price,
-          inv.paid_amount,
-          inv.pending_amount,
-          inv.payment_status || "Unknown",
-          `"${(inv.branch_name || inv.location_name || "N/A").replace(/"/g, '""')}"`,
-        ]);
+        csvRows.push(
+          [
+            inv.invoice_id,
+            inv.invoice_date,
+            inv.customer_name || "N/A",
+            inv.mobile || "N/A",
+            money(inv.total_price),
+            money(inv.paid_amount),
+            money(inv.pending_amount),
+            inv.payment_status || "Unknown",
+            inv.branch_name || inv.location_name || "N/A",
+          ].map(csvCell),
+        );
       });
 
-      const csvContent = csvRows.map((row) => row.join(",")).join("\n");
+      // BOM so Excel opens UTF-8 (Sinhala/Tamil names) correctly
+      const csvContent =
+        "\uFEFF" + csvRows.map((row) => row.join(",")).join("\r\n");
       res.send(csvContent);
     } else {
       res.json({
@@ -1029,17 +1003,17 @@ async function buildWalletData(db, startDate, endDate, expensesData) {
     runQuery(
       db,
       `SELECT DATE_FORMAT(aph.date, '%Y-%m-%d') AS day,
-              COALESCE(SUM(aph.paid_amount), 0) AS earned,
+              COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS earned,
               COUNT(*) AS payment_count
        FROM advance_payment_history aph
        WHERE aph.date BETWEEN ? AND ?
-       GROUP BY aph.date
+     GROUP BY DATE_FORMAT(aph.date, '%Y-%m-%d')
        ORDER BY aph.date`,
       [startDate, endDate],
     ),
     runQuery(
       db,
-      `SELECT aph.location_id, COALESCE(SUM(aph.paid_amount), 0) AS earned
+      `SELECT aph.location_id, COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS earned
        FROM advance_payment_history aph
        WHERE aph.date BETWEEN ? AND ?
        GROUP BY aph.location_id`,
@@ -1126,23 +1100,19 @@ exports.getExpensesReport = async (req, res) => {
   try {
     const range = getMonthRange(req.query.yearMonth);
     if (!range) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          error: "yearMonth parameter is required (format: YYYY-MM)",
-        });
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth parameter is required (format: YYYY-MM)",
+      });
     }
     const data = await buildExpensesData(db, range.startDate, range.endDate);
     res.json({ success: true, data });
   } catch (error) {
     console.error("Error in getExpensesReport:", error);
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: error.message || "Internal server error",
-      });
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
   } finally {
     if (db) db.end();
   }
@@ -1158,23 +1128,19 @@ exports.getPettyCashReport = async (req, res) => {
   try {
     const range = getMonthRange(req.query.yearMonth);
     if (!range) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          error: "yearMonth parameter is required (format: YYYY-MM)",
-        });
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth parameter is required (format: YYYY-MM)",
+      });
     }
     const data = await buildPettyCashData(db, range.startDate, range.endDate);
     res.json({ success: true, data });
   } catch (error) {
     console.error("Error in getPettyCashReport:", error);
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: error.message || "Internal server error",
-      });
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
   } finally {
     if (db) db.end();
   }
@@ -1190,12 +1156,10 @@ exports.getWalletReport = async (req, res) => {
   try {
     const range = getMonthRange(req.query.yearMonth);
     if (!range) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          error: "yearMonth parameter is required (format: YYYY-MM)",
-        });
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth parameter is required (format: YYYY-MM)",
+      });
     }
     const expenses = await buildExpensesData(
       db,
@@ -1211,12 +1175,10 @@ exports.getWalletReport = async (req, res) => {
     res.json({ success: true, data });
   } catch (error) {
     console.error("Error in getWalletReport:", error);
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: error.message || "Internal server error",
-      });
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
   } finally {
     if (db) db.end();
   }
@@ -1233,12 +1195,10 @@ exports.getCashSections = async (req, res) => {
   try {
     const range = getMonthRange(req.query.yearMonth);
     if (!range) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          error: "yearMonth parameter is required (format: YYYY-MM)",
-        });
+      return res.status(400).json({
+        success: false,
+        error: "yearMonth parameter is required (format: YYYY-MM)",
+      });
     }
     const expenses = await buildExpensesData(
       db,
@@ -1252,12 +1212,10 @@ exports.getCashSections = async (req, res) => {
     res.json({ success: true, data: { expenses, wallet, pettyCash } });
   } catch (error) {
     console.error("Error in getCashSections:", error);
-    res
-      .status(500)
-      .json({
-        success: false,
-        error: error.message || "Internal server error",
-      });
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
   } finally {
     if (db) db.end();
   }
@@ -1394,6 +1352,557 @@ exports.getCollectedPayments = async (req, res) => {
     });
   } catch (error) {
     console.error("Error in getCollectedPayments:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+/* ======================================================================
+ * SIMPLE REPORTS (new report page) - one branch or all branches
+ *   GET /api/monthly-report/simple-month?yearMonth=YYYY-MM&locationId=mine|all|<id>
+ *   GET /api/monthly-report/simple-day?date=YYYY-MM-DD&locationId=mine|all|<id>
+ * Same numbers as the printed LensMate Monthly / Daily PDF reports.
+ * ==================================================================== */
+const CASH_METHOD_ID = 1;
+
+// "mine" = branch of the logged-in user, "all"/"" = every branch, number = that branch
+// returns { loc: number|null } or { error }
+function resolveLocation(req) {
+  const v = req.query.locationId;
+  if (v === undefined || v === "" || v === "all") return { loc: null };
+  if (v === "mine") {
+    const mine =
+      req.session && req.session.user && Number(req.session.user.location_id);
+    return { loc: mine || null };
+  }
+  if (!/^\d+$/.test(String(v))) return { error: "Invalid branch." };
+  return { loc: Number(v) };
+}
+
+// " AND <col> = ?" + its parameter, or nothing when "all branches"
+const byLoc = (col, loc) => ({
+  sql: loc ? ` AND ${col} = ?` : "",
+  params: loc ? [loc] : [],
+});
+
+// A branch's GRN = a GRN that has stock received into that branch
+const grnLocSql = (loc) =>
+  loc
+    ? " AND EXISTS (SELECT 1 FROM stock s WHERE s.GRN_GRN_ID = g.GRN_ID AND s.location_id = ?)"
+    : "";
+
+async function fetchBranches(db) {
+  return q(
+    db,
+    "SELECT id, COALESCE(branch_name, location_name) AS name FROM location ORDER BY id",
+  );
+}
+
+// today's balances are always "right now"
+async function fetchBalances(db, loc) {
+  const pc = byLoc("location_id", loc);
+  const [petty, wallet] = await Promise.all([
+    q(
+      db,
+      `SELECT COALESCE(SUM(petty_cash_ballance), 0) AS v FROM petty_cash_wallet WHERE 1=1${pc.sql}`,
+      pc.params,
+    ),
+    q(
+      db,
+      `SELECT COALESCE(SUM(amount), 0) AS v FROM wallet WHERE 1=1${pc.sql}`,
+      pc.params,
+    ),
+  ]);
+  return { pettyBalance: money(petty[0].v), walletBalance: money(wallet[0].v) };
+}
+
+exports.getSimpleMonth = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db)
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  try {
+    const range = getMonthRange(req.query.yearMonth);
+    if (!range)
+      return res
+        .status(400)
+        .json({ success: false, error: "Month must look like YYYY-MM." });
+    const l = resolveLocation(req);
+    if (l.error)
+      return res.status(400).json({ success: false, error: l.error });
+    const loc = l.loc;
+    const { startDate, endDate } = range;
+    const year = req.query.yearMonth.slice(0, 4);
+    const yStart = `${year}-01-01`;
+    const yEnd = `${year}-12-31`;
+
+    const iL = byLoc("i.invoice_location", loc); // invoices
+    const aL = byLoc("aph.location_id", loc); // payments
+    const dL = byLoc("dr.location_id", loc); // expense reports
+    const hL = byLoc("h.location_id", loc); // petty cash / wallet history
+    const gL = grnLocSql(loc);
+    const P = (a, b, ...extra) => [a, b, ...extra];
+
+    const [
+      branches,
+      salesByDay,
+      collectedByDay,
+      paymentByDay,
+      byMethod,
+      expenseItems,
+      pettyRows,
+      walletRows,
+      grnByDay,
+      balances,
+      unpaid,
+      ySales,
+      yCollected,
+      yExpenses,
+      yGrn,
+    ] = await Promise.all([
+      fetchBranches(db),
+      q(
+        db,
+        `SELECT DATE_FORMAT(DATE(i.date), '%Y-%m-%d') AS d, COUNT(*) AS orders,
+                    COALESCE(ROUND(SUM(${NET}), 2), 0) AS sales
+               FROM invoice i WHERE DATE(i.date) BETWEEN ? AND ?${iL.sql} GROUP BY DATE_FORMAT(DATE(i.date), '%Y-%m-%d')`,
+        P(startDate, endDate, ...iL.params),
+      ),
+      // Daily total collections
+      q(
+        db,
+        `SELECT
+              DATE_FORMAT(aph.date, '%Y-%m-%d') AS d,
+              COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS collected
+              FROM advance_payment_history aph
+               WHERE aph.date BETWEEN ? AND ?${aL.sql}
+               GROUP BY DATE_FORMAT(aph.date, '%Y-%m-%d')
+               ORDER BY d`,
+        P(startDate, endDate, ...aL.params),
+      ),
+      q(
+        db,
+        `SELECT
+          DATE_FORMAT(aph.date, '%Y-%m-%d') AS d,
+          COALESCE(pm.payment_name, CONCAT('Method #', aph.payment_method)) AS method,
+          COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS total
+       FROM advance_payment_history aph
+       LEFT JOIN payment_method pm
+              ON pm.Payment_id = aph.payment_method
+       WHERE aph.date BETWEEN ? AND ?${aL.sql}
+       GROUP BY aph.date, aph.payment_method, pm.payment_name
+       ORDER BY aph.date, aph.payment_method`,
+        P(startDate, endDate, ...aL.params),
+      ),
+      q(
+        db,
+        `SELECT COALESCE(pm.payment_name, CONCAT('Method #', aph.payment_method)) AS method,
+                    COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS total, COUNT(*) AS payments
+               FROM advance_payment_history aph
+               LEFT JOIN payment_method pm ON pm.Payment_id = aph.payment_method
+              WHERE aph.date BETWEEN ? AND ?${aL.sql}
+              GROUP BY aph.payment_method, pm.payment_name ORDER BY total DESC`,
+        P(startDate, endDate, ...aL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(dr.date, '%Y-%m-%d') AS d, ri.description, COALESCE(ri.amount, 0) AS amount
+               FROM report_item ri JOIN daily_report dr ON dr.report_id = ri.daily_report_report_id
+              WHERE dr.date BETWEEN ? AND ?${dL.sql} ORDER BY dr.date, ri.report_item_id`,
+        P(startDate, endDate, ...dL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(h.date, '%Y-%m-%d') AS d, TIME_FORMAT(h.time, '%H:%i') AS t,
+                    h.petty_cash_status_petty_cash_status_id AS status_id, COALESCE(h.amount, 0) AS amount,
+                    COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.fname, u.lname)), ''), u.username) AS who
+               FROM petty_cash_history h LEFT JOIN users u ON u.id = h.users_id
+              WHERE h.date BETWEEN ? AND ?${hL.sql} ORDER BY h.date, h.time, h.petty_cash_history_id`,
+        P(startDate, endDate, ...hL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(h.date, '%Y-%m-%d') AS d, TIME_FORMAT(h.time, '%H:%i') AS t,
+                    COALESCE(h.amount, 0) AS amount,
+                    COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.fname, u.lname)), ''), u.username) AS who
+               FROM wallet_history h LEFT JOIN users u ON u.id = h.users_id
+              WHERE h.date BETWEEN ? AND ?${hL.sql} ORDER BY h.date, h.time, h.id`,
+        P(startDate, endDate, ...hL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(g.grn_date, '%Y-%m-%d') AS d, COUNT(*) AS grns, COALESCE(SUM(g.grn_amount), 0) AS cost
+               FROM grn g WHERE g.grn_date BETWEEN ? AND ?${gL} GROUP BY DATE_FORMAT(g.grn_date, '%Y-%m-%d')`,
+        P(startDate, endDate, ...(loc ? [loc] : [])),
+      ),
+      fetchBalances(db, loc),
+      buildOutstanding(db, startDate, endDate, loc),
+      // ----- the year table -----
+      q(
+        db,
+        `SELECT DATE_FORMAT(DATE(i.date), '%m') AS m, COUNT(*) AS orders,
+                    COALESCE(ROUND(SUM(${NET}), 2), 0) AS sales
+               FROM invoice i WHERE DATE(i.date) BETWEEN ? AND ?${iL.sql} GROUP BY DATE_FORMAT(DATE(i.date), '%m')`,
+        P(yStart, yEnd, ...iL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(aph.date, '%m') AS m, COALESCE(ROUND(SUM(aph.paid_amount), 2), 0) AS collected
+               FROM advance_payment_history aph WHERE aph.date BETWEEN ? AND ?${aL.sql} GROUP BY DATE_FORMAT(aph.date, '%m')`,
+        P(yStart, yEnd, ...aL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(dr.date, '%m') AS m, COALESCE(SUM(ri.amount), 0) AS expenses
+               FROM report_item ri JOIN daily_report dr ON dr.report_id = ri.daily_report_report_id
+              WHERE dr.date BETWEEN ? AND ?${dL.sql} GROUP BY DATE_FORMAT(dr.date, '%m')`,
+        P(yStart, yEnd, ...dL.params),
+      ),
+      q(
+        db,
+        `SELECT DATE_FORMAT(g.grn_date, '%m') AS m, COUNT(*) AS grns, COALESCE(SUM(g.grn_amount), 0) AS cost
+               FROM grn g WHERE g.grn_date BETWEEN ? AND ?${gL} GROUP BY DATE_FORMAT(g.grn_date, '%m')`,
+        P(yStart, yEnd, ...(loc ? [loc] : [])),
+      ),
+    ]);
+
+    // ----- day by day -----
+    const dayMap = new Map();
+    const day = (d) => {
+      if (!dayMap.has(d)) {
+        dayMap.set(d, {
+          date: d,
+          orders: 0,
+          sales: 0,
+          collected: 0,
+          expenses: 0,
+          paymentBreakdown: {},
+          grns: 0,
+          grnCost: 0,
+        });
+      }
+
+      return dayMap.get(d);
+    };
+    salesByDay.forEach((r) => {
+      const x = day(r.d);
+      x.orders = r.orders;
+      x.sales = num(r.sales);
+    });
+    collectedByDay.forEach((r) => {
+      day(r.d).collected = num(r.collected);
+    });
+    // Add daily payment totals by payment method
+    paymentByDay.forEach((r) => {
+      const x = day(r.d);
+
+      x.paymentBreakdown[r.method] = money(
+        (x.paymentBreakdown[r.method] || 0) + num(r.total),
+      );
+    });
+    expenseItems.forEach((r) => {
+      day(r.d).expenses += num(r.amount);
+    });
+    grnByDay.forEach((r) => {
+      const x = day(r.d);
+      x.grns = r.grns;
+      x.grnCost = num(r.cost);
+    });
+    const days = Array.from(dayMap.values())
+      .sort((a, b) => (a.date < b.date ? -1 : 1))
+      .map((d) => ({
+        ...d,
+        sales: money(d.sales),
+        collected: money(d.collected),
+        expenses: money(d.expenses),
+        grnCost: money(d.grnCost),
+      }));
+
+    const sum = (arr, k) => money(arr.reduce((t, r) => t + num(r[k]), 0));
+    const orders = days.reduce((t, d) => t + d.orders, 0);
+    const sales = sum(days, "sales");
+    const collected = sum(days, "collected");
+    const expenses = sum(days, "expenses");
+    const grnCost = sum(days, "grnCost");
+    const grnCount = days.reduce((t, d) => t + d.grns, 0);
+
+    const pettyDeposits = money(
+      pettyRows
+        .filter((r) => r.status_id === PETTY_CASH_DEPOSIT)
+        .reduce((t, r) => t + num(r.amount), 0),
+    );
+    const pettyWithdrawals = money(
+      pettyRows
+        .filter((r) => r.status_id === PETTY_CASH_WITHDRAW)
+        .reduce((t, r) => t + num(r.amount), 0),
+    );
+    const walletWithdrawals = sum(walletRows, "amount");
+
+    // ----- year table -----
+    const yMap = {};
+    const ym = (m) =>
+      (yMap[m] = yMap[m] || {
+        month: Number(m),
+        orders: 0,
+        sales: 0,
+        collected: 0,
+        expenses: 0,
+        grns: 0,
+        grnCost: 0,
+      });
+    ySales.forEach((r) => {
+      const x = ym(r.m);
+      x.orders = r.orders;
+      x.sales = num(r.sales);
+    });
+    yCollected.forEach((r) => {
+      ym(r.m).collected = num(r.collected);
+    });
+    yExpenses.forEach((r) => {
+      ym(r.m).expenses = num(r.expenses);
+    });
+    yGrn.forEach((r) => {
+      const x = ym(r.m);
+      x.grns = r.grns;
+      x.grnCost = num(r.cost);
+    });
+    const months = Object.values(yMap)
+      .sort((a, b) => a.month - b.month)
+      .map((m) => ({
+        ...m,
+        sales: money(m.sales),
+        collected: money(m.collected),
+        expenses: money(m.expenses),
+        grnCost: money(m.grnCost),
+      }));
+
+    res.json({
+      success: true,
+      data: {
+        branches: branches.map((b) => ({ id: b.id, name: b.name })),
+        selectedLocationId: loc,
+        summary: {
+          orders,
+          sales,
+          collected,
+          expenses,
+          grnCount,
+          grnCost,
+          salesMinusExpenses: money(sales - expenses),
+          walletNet: money(collected - expenses),
+          netCash: money(collected - expenses - grnCost),
+          unpaidOnMonthBills: unpaid.outstanding,
+          pettyDeposits,
+          pettyWithdrawals,
+          walletWithdrawals,
+          pettyBalance: balances.pettyBalance,
+          walletBalance: balances.walletBalance,
+        },
+        days,
+        byMethod: byMethod.map((m) => ({
+          method: m.method,
+          total: num(m.total),
+          payments: m.payments,
+        })),
+        expenses: expenseItems.map((e) => ({
+          date: e.d,
+          description: e.description || "",
+          amount: money(e.amount),
+        })),
+        pettyCash: pettyRows.map((r) => ({
+          date: r.d,
+          time: r.t,
+          type: r.status_id === PETTY_CASH_WITHDRAW ? "Withdraw" : "Deposit",
+          amount: money(r.amount),
+          by: r.who || "-",
+        })),
+        walletWithdrawalList: walletRows.map((r) => ({
+          date: r.d,
+          time: r.t,
+          amount: money(r.amount),
+          by: r.who || "-",
+        })),
+        year: { year: Number(year), months },
+      },
+    });
+  } catch (error) {
+    console.error("Error in getSimpleMonth:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
+  } finally {
+    if (db) db.end();
+  }
+};
+
+exports.getSimpleDay = async (req, res) => {
+  const db = getDbConnection(req, res);
+  if (!db)
+    return res
+      .status(401)
+      .json({ success: false, error: "Session expired. Please login again." });
+  try {
+    const date = req.query.date;
+    if (!isIsoDate(date))
+      return res
+        .status(400)
+        .json({ success: false, error: "Date must look like YYYY-MM-DD." });
+    const l = resolveLocation(req);
+    if (l.error)
+      return res.status(400).json({ success: false, error: l.error });
+    const loc = l.loc;
+
+    const iL = byLoc("i.invoice_location", loc);
+    const aL = byLoc("aph.location_id", loc);
+    const dL = byLoc("dr.location_id", loc);
+    const hL = byLoc("h.location_id", loc);
+
+    const [
+      branches,
+      payments,
+      sales,
+      expenseItems,
+      pettyRows,
+      walletRows,
+      balances,
+    ] = await Promise.all([
+      fetchBranches(db),
+      q(
+        db,
+        `SELECT aph.idadvance_payment_history AS id, aph.invoice_invoice_id AS invoice_id,
+                    TIME_FORMAT(aph.time, '%H:%i') AS t, COALESCE(aph.paid_amount, 0) AS amount,
+                    aph.payment_method AS method_id,
+                    COALESCE(pm.payment_name, CONCAT('Method #', aph.payment_method)) AS method,
+                    c.name AS customer
+               FROM advance_payment_history aph
+               LEFT JOIN payment_method pm ON pm.Payment_id = aph.payment_method
+               LEFT JOIN invoice i ON i.invoice_id = aph.invoice_invoice_id
+               LEFT JOIN customer c ON c.mobile = i.customer_mobile
+              WHERE aph.date = ?${aL.sql} ORDER BY aph.time, aph.idadvance_payment_history`,
+        [date, ...aL.params],
+      ),
+      q(
+        db,
+        `SELECT COUNT(*) AS orders, COALESCE(ROUND(SUM(${NET}), 2), 0) AS sales
+               FROM invoice i WHERE DATE(i.date) = ?${iL.sql}`,
+        [date, ...iL.params],
+      ),
+      q(
+        db,
+        `SELECT ri.description, COALESCE(ri.amount, 0) AS amount
+               FROM report_item ri JOIN daily_report dr ON dr.report_id = ri.daily_report_report_id
+              WHERE dr.date = ?${dL.sql} ORDER BY ri.report_item_id`,
+        [date, ...dL.params],
+      ),
+      q(
+        db,
+        `SELECT TIME_FORMAT(h.time, '%H:%i') AS t, h.petty_cash_status_petty_cash_status_id AS status_id,
+                    COALESCE(h.amount, 0) AS amount,
+                    COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.fname, u.lname)), ''), u.username) AS who
+               FROM petty_cash_history h LEFT JOIN users u ON u.id = h.users_id
+              WHERE h.date = ?${hL.sql} ORDER BY h.time`,
+        [date, ...hL.params],
+      ),
+      q(
+        db,
+        `SELECT TIME_FORMAT(h.time, '%H:%i') AS t, COALESCE(h.amount, 0) AS amount,
+                    COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.fname, u.lname)), ''), u.username) AS who
+               FROM wallet_history h LEFT JOIN users u ON u.id = h.users_id
+              WHERE h.date = ?${hL.sql} ORDER BY h.time`,
+        [date, ...hL.params],
+      ),
+      fetchBalances(db, loc),
+    ]);
+
+    // one row per invoice, with how it was paid
+    const inv = new Map();
+    const methodTotals = {};
+    let collected = 0;
+    let cash = 0;
+    payments.forEach((p) => {
+      const a = num(p.amount);
+      collected += a;
+      if (p.method_id === CASH_METHOD_ID) cash += a;
+      methodTotals[p.method] = (methodTotals[p.method] || 0) + a;
+      if (!inv.has(p.invoice_id))
+        inv.set(p.invoice_id, {
+          invoice_id: p.invoice_id,
+          customer: p.customer || "-",
+          total: 0,
+          parts: [],
+        });
+      const g = inv.get(p.invoice_id);
+      g.total += a;
+      g.parts.push({ method: p.method, amount: money(a) });
+    });
+    const expenseTotal = money(
+      expenseItems.reduce((t, e) => t + num(e.amount), 0),
+    );
+    const pettyDeposits = money(
+      pettyRows
+        .filter((r) => r.status_id === PETTY_CASH_DEPOSIT)
+        .reduce((t, r) => t + num(r.amount), 0),
+    );
+    const pettyWithdrawals = money(
+      pettyRows
+        .filter((r) => r.status_id === PETTY_CASH_WITHDRAW)
+        .reduce((t, r) => t + num(r.amount), 0),
+    );
+
+    res.json({
+      success: true,
+      data: {
+        date,
+        branches: branches.map((b) => ({ id: b.id, name: b.name })),
+        selectedLocationId: loc,
+        summary: {
+          collected: money(collected),
+          cash: money(cash),
+          expenses: expenseTotal,
+          orders: sales[0].orders,
+          sales: num(sales[0].sales),
+          walletNet: money(collected - expenseTotal),
+          cashToBank: money(cash - expenseTotal), // cash received minus cash spent
+          pettyDeposits,
+          pettyWithdrawals,
+          walletWithdrawals: money(
+            walletRows.reduce((t, r) => t + num(r.amount), 0),
+          ),
+          pettyBalance: balances.pettyBalance,
+          walletBalance: balances.walletBalance,
+        },
+        invoices: Array.from(inv.values()).map((g) => ({
+          ...g,
+          total: money(g.total),
+        })),
+        byMethod: Object.keys(methodTotals)
+          .map((k) => ({ method: k, total: money(methodTotals[k]) }))
+          .sort((a, b) => b.total - a.total),
+        expenses: expenseItems.map((e) => ({
+          description: e.description || "",
+          amount: money(e.amount),
+        })),
+        pettyCash: pettyRows.map((r) => ({
+          time: r.t,
+          type: r.status_id === PETTY_CASH_WITHDRAW ? "Withdraw" : "Deposit",
+          amount: money(r.amount),
+          by: r.who || "-",
+        })),
+        walletWithdrawalList: walletRows.map((r) => ({
+          time: r.t,
+          amount: money(r.amount),
+          by: r.who || "-",
+        })),
+      },
+    });
+  } catch (error) {
+    console.error("Error in getSimpleDay:", error);
     res.status(500).json({
       success: false,
       error: error.message || "Internal server error",

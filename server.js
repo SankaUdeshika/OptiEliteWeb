@@ -1,5 +1,4 @@
 const express = require("express");
-const mysql = require("mysql");
 const cors = require("cors");
 const session = require("express-session");
 const path = require("path"); // Added for cleaner path handling
@@ -26,7 +25,7 @@ app.use(cors());
 app.use(express.json());
 app.use(
   session({
-    secret: "keyboard cat",
+    secret: process.env.SESSION_SECRET || "change-this-secret",
     cookie: { maxAge: 3600000 }, // 1 hour
     resave: false,
     saveUninitialized: false,
@@ -151,6 +150,18 @@ app.get("/broadcast_sms", (req, res) => {
   } else {
     res.redirect("/login");
   }
+});
+
+process.on("uncaughtException", (err) =>
+  console.error("[uncaughtException]", err && err.stack),
+);
+process.on("unhandledRejection", (reason) =>
+  console.error("[unhandledRejection]", reason),
+);
+app.use((err, req, res, next) => {
+  console.error("[express error]", err && err.message);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: "Internal server error" });
 });
 
 app.listen(port, () => {
